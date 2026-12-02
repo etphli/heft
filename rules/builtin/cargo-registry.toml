@@ -1,0 +1,11 @@
+id = "cargo-registry"
+name = "Cargo dependency cache"
+category = "toolchain"
+match.home_paths = [".cargo/registry/cache", ".cargo/registry/src", ".cargo/git/checkouts"]
+regenerable = true
+confidence = "medium"
+rebuild_cost = "minutes"
+rebuild_hint = "cargo fetch"
+requires_idle_days = 14
+protect_if_in_use = true
+git_scope = "none"

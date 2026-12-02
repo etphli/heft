@@ -1,0 +1,13 @@
+id = "duplicate-installers"
+name = "Duplicate installer"
+category = "download"
+match.descendants_of = ["Downloads"]
+match.file_extensions = ["dmg", "pkg"]
+match.duplicate = true
+regenerable = false
+confidence = "medium"
+rebuild_cost = "manual"
+rebuild_hint = "A second copy with matching content was verified in Downloads."
+requires_idle_days = 0
+protect_if_in_use = true
+git_scope = "none"

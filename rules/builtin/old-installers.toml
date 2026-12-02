@@ -1,0 +1,12 @@
+id = "old-installers"
+name = "Old installer or archive"
+category = "download"
+match.children_of = ["Downloads"]
+match.file_extensions = ["dmg", "pkg", "iso", "zip"]
+regenerable = false
+confidence = "medium"
+rebuild_cost = "manual"
+rebuild_hint = "Keep an independent copy if you need this download."
+requires_idle_days = 30
+protect_if_in_use = true
+git_scope = "none"

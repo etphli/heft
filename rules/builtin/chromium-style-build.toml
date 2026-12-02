@@ -1,0 +1,11 @@
+id = "chromium-style-build"
+name = "GN or Ninja build output"
+category = "dev-build"
+match.contains_any = ["args.gn", "build.ninja"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "hours"
+rebuild_hint = "Reconfigure GN if needed and run the Ninja build. Save custom GN args first."
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "worktree"

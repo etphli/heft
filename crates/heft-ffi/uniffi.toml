@@ -1,0 +1,5 @@
+[bindings.swift]
+module_name = "HeftKit"
+ffi_module_name = "HeftCoreFFI"
+generate_immutable_records = true
+omit_localized_error_conformance = true

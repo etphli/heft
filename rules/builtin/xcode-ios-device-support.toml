@@ -1,0 +1,11 @@
+id = "xcode-ios-device-support"
+name = "Xcode iOS Device Support"
+category = "toolchain"
+match.children_of = ["Library/Developer/Xcode/iOS DeviceSupport"]
+regenerable = true
+confidence = "medium"
+rebuild_cost = "minutes"
+rebuild_hint = "Reconnect the device in Xcode to regenerate device support."
+requires_idle_days = 14
+protect_if_in_use = true
+git_scope = "none"

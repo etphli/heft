@@ -1,0 +1,12 @@
+id = "python-venv"
+name = "Python virtual environment"
+category = "dev-venv"
+match.contains_any = ["pyvenv.cfg"]
+match.prefer_parent_has_any = ["requirements*", "pyproject.toml", "Pipfile", "uv.lock"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "Recreate the virtual environment and install the project dependencies."
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "project"

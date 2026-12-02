@@ -1,0 +1,11 @@
+id = "xcode-derived-data"
+name = "Xcode Derived Data"
+category = "dev-build"
+match.children_of = ["Library/Developer/Xcode/DerivedData"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "Build the project in Xcode again."
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "none"

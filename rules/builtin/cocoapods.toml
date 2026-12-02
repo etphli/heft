@@ -1,0 +1,12 @@
+id = "cocoapods"
+name = "CocoaPods dependencies"
+category = "dev-deps"
+match.dir_name = "Pods"
+match.parent_has = ["Podfile"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "pod install"
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "project"

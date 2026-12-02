@@ -1,0 +1,11 @@
+id = "npm-pnpm-yarn-cache"
+name = "JavaScript package manager cache"
+category = "toolchain"
+match.home_paths = [".npm/_cacache", "Library/pnpm/store", ".local/share/pnpm/store", "Library/Caches/Yarn", ".cache/yarn", "Library/Caches/pnpm"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "Reinstall packages to repopulate the cache."
+requires_idle_days = 14
+protect_if_in_use = true
+git_scope = "none"

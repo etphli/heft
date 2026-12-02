@@ -1,0 +1,11 @@
+id = "trash"
+name = "Trash"
+category = "other"
+match.home_paths = [".Trash"]
+regenerable = false
+confidence = "high"
+rebuild_cost = "manual"
+rebuild_hint = "Review the existing Trash using the separate Empty Trash action."
+requires_idle_days = 0
+protect_if_in_use = true
+git_scope = "none"
