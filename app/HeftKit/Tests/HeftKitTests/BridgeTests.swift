@@ -37,7 +37,7 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(secondPage.first?.allocatedBytes, 0)
         XCTAssertEqual(try snapshot.topDirectories(limit: 2).map(\.path), [root.path, root.path + "/project"])
 
-        let found = try XCTUnwrap(snapshot.searchNames("CAF", limit: 1).first)
+        let found = try XCTUnwrap(snapshot.searchNames("CAFÉ.TXT", limit: 1).first)
         XCTAssertEqual(found.path, root.path + "/project/café.txt")
         XCTAssertEqual(try snapshot.node(id: found.id), found)
         var info = stat()

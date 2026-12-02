@@ -9,6 +9,7 @@ use std::{
 
 use hashbrown::HashTable;
 use serde::Serialize;
+use unicode_normalization::UnicodeNormalization;
 
 use super::{DATA_VOLUME, darwin::Identity};
 
@@ -566,13 +567,11 @@ impl ScanTree {
     }
 
     fn matching_name_ids(&self, query: &str) -> impl Iterator<Item = NodeId> + '_ {
-        let query = query.to_lowercase();
+        let query: String = query.to_lowercase().nfc().collect();
         self.node_ids().filter(move |&id| {
-            self.node_name(id)
-                .unwrap()
-                .to_string_lossy()
-                .to_lowercase()
-                .contains(&query)
+            let name = self.node_name(id).unwrap().to_string_lossy().to_lowercase();
+            name.contains(&query)
+                || (!name.is_ascii() && name.nfc().collect::<String>().contains(&query))
         })
     }
 
