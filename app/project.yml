@@ -1,0 +1,50 @@
+name: Heft
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    ARCHS: arm64
+
+packages:
+  HeftKit:
+    path: HeftKit
+  HeftMap:
+    path: Heft/Metal
+
+targets:
+  Heft:
+    type: application
+    platform: macOS
+    sources:
+      - Heft/HeftApp.swift
+      - Heft/HeftModel.swift
+      - Heft/Services
+      - Heft/Views
+      - path: ../assets/Heft.icns
+        buildPhase: resources
+    dependencies:
+      - package: HeftKit
+      - package: HeftMap
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.etphli.heft
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HEFT_MAP"
+        INFOPLIST_KEY_CFBundleIconFile: Heft.icns
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+
+schemes:
+  Heft:
+    build:
+      targets:
+        Heft: all
+    run:
+      config: Debug

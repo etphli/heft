@@ -1,0 +1,11 @@
+id = "pip-uv-cache"
+name = "pip and uv download caches"
+category = "toolchain"
+match.home_paths = ["Library/Caches/pip", ".cache/pip", ".cache/uv", "Library/Caches/uv"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "Install packages to repopulate the cache."
+requires_idle_days = 14
+protect_if_in_use = true
+git_scope = "none"

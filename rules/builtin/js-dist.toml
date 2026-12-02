@@ -1,0 +1,13 @@
+id = "js-dist"
+name = "JavaScript distribution output"
+category = "dev-build"
+match.dir_name = "dist"
+match.parent_has = ["package.json"]
+match.parent_package_build = true
+regenerable = true
+confidence = "medium"
+rebuild_cost = "minutes"
+rebuild_hint = "Run the build script in package.json."
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "project"

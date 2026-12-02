@@ -1,0 +1,12 @@
+id = "app-cache"
+name = "Application cache"
+category = "app-cache"
+match.children_of = ["Library/Caches"]
+match.bundle_id = true
+regenerable = true
+confidence = "medium"
+rebuild_cost = "instant"
+rebuild_hint = "Relaunch the app to regenerate cached files."
+requires_idle_days = 14
+protect_if_in_use = true
+git_scope = "none"

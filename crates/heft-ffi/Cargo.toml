@@ -1,0 +1,20 @@
+[package]
+name = "heft-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+heft-core = { path = "../heft-core" }
+thiserror = "2"
+uniffi = { version = "0.31.1", default-features = false }
+
+[features]
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+[[bin]]
+name = "heft-bindgen"
+required-features = ["bindgen"]

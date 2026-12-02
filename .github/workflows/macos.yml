@@ -1,0 +1,84 @@
+name: macOS app
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --workspace
+      - name: Build and verify disk image
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then exit 1; fi
+          scripts/package-macos.sh "$version"
+      - name: Verify Swift bridge against the packaged core
+        run: swift test --package-path app/HeftKit
+      - name: Verify the app with the production Rust scanner
+        run: swift test --package-path app
+      - name: Test cleanup and history on disposable fixtures
+        env:
+          HEFT_FIXTURE_BUILD: "1"
+          HEFT_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/heft-screens
+        run: swift test --package-path app
+      - name: Test Metal map
+        run: swift test --package-path app/Heft/Metal
+      - name: Launch installed copy
+        run: scripts/check-image.sh dist/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Heft-macOS
+          path: dist/
+          if-no-files-found: error
+
+  install:
+    name: Install on a fresh macOS 15 runner
+    needs: package
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Heft-macOS
+          path: dist
+      - name: Verify the downloaded image and open the installed application
+        run: |
+          (cd dist && shasum -a 256 -c *.sha256)
+          scripts/check-image.sh dist/*.dmg
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package, install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Heft-macOS
+          path: dist
+      - name: Publish verified macOS image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/release.md" <<'EOF'
+          Explore disk usage on an Apple Silicon Mac with the 3D map, flat treemap and searchable list. Preview cleanup suggestions before moving anything to Trash. History lets you restore an item or review it again before permanently emptying it.
+
+          Download the disk image and its matching SHA-256 file. Verify the checksum, open the image and drag Heft into Applications. Heft targets macOS 14 or later. This build uses ad-hoc signing and has no Apple notarization.
+
+          [Installation and first scan](https://github.com/etphli/heft/blob/main/docs/install.md) · [Watch the two product films](https://etphli.github.io/heft/)
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Heft ${GITHUB_REF_NAME#v} for macOS" --notes-file "$RUNNER_TEMP/release.md" --generate-notes

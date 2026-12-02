@@ -1,0 +1,11 @@
+id = "generic-build"
+name = "Unidentified build directory"
+category = "dev-build"
+match.dir_names = ["build", "out"]
+regenerable = false
+confidence = "low"
+rebuild_cost = "manual"
+rebuild_hint = "Verify that every file can be regenerated."
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "project"

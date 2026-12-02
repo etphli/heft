@@ -1,0 +1,11 @@
+id = "python-cache"
+name = "Python caches"
+category = "dev-build"
+match.dir_names = ["__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "instant"
+rebuild_hint = "Run the Python tool again."
+requires_idle_days = 14
+protect_if_in_use = true
+git_scope = "project"

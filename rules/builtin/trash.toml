@@ -1,0 +1,11 @@
+id = "trash"
+name = "Trash"
+category = "other"
+match.home_paths = [".Trash"]
+regenerable = false
+confidence = "high"
+rebuild_cost = "manual"
+rebuild_hint = "In Heft's History, use Empty Trash to remove selected items that Heft moved and verified."
+requires_idle_days = 0
+protect_if_in_use = true
+git_scope = "none"

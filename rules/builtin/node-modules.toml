@@ -1,0 +1,13 @@
+id = "node-modules"
+name = "Node dependencies"
+category = "dev-deps"
+match.dir_name = "node_modules"
+match.parent_has = ["package.json"]
+match.prefer_parent_has_any = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "Run the project's package manager install command."
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "project"

@@ -1,0 +1,12 @@
+id = "js-framework-cache"
+name = "JavaScript framework build caches"
+category = "dev-build"
+match.dir_names = [".next", ".nuxt", ".turbo", ".parcel-cache", ".svelte-kit"]
+match.parent_has = ["package.json"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "Run the project's build command."
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "project"

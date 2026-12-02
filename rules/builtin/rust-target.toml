@@ -1,0 +1,12 @@
+id = "rust-target"
+name = "Rust build output"
+category = "dev-build"
+match.dir_name = "target"
+match.parent_has = ["Cargo.toml"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "cargo build"
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "project"

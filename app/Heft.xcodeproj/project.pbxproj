@@ -1,0 +1,476 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		024650E75D4F4DA0265D06EE /* HeftModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C246D7B93A23FACD962F1CC4 /* HeftModel.swift */; };
+		14B8E17CE0349FF54248461D /* CleanupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BAD89FB17D6783E451D7942 /* CleanupView.swift */; };
+		2016ED101C08CE8E64AFFAD8 /* Paths.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11676BC99023131E66216447 /* Paths.swift */; };
+		26EBD3B69237A6080185632C /* TimeMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58DABD62FC82FEBA34413517 /* TimeMachine.swift */; };
+		292F6E9E7CB8DE57683061E3 /* Ledger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50E863ADB0517D77E7E9CE76 /* Ledger.swift */; };
+		52B890FC6EAC1F1A58367D4B /* HeftMap in Frameworks */ = {isa = PBXBuildFile; productRef = 82E9FD2247E5F9D4D4F46435 /* HeftMap */; };
+		5F97DF1B87D426BDB48B9900 /* Heft.icns in Resources */ = {isa = PBXBuildFile; fileRef = 64CE8DB5BE6379F1A3184A3B /* Heft.icns */; };
+		75D784860F308A500B55D266 /* HeftApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F45172FB9B1A99F3755828 /* HeftApp.swift */; };
+		8F0CE10013CA48A00B2C223E /* FixtureCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8790B146FC1F82117D754FE /* FixtureCore.swift */; };
+		90184BDA8FD5C3C5EC8D0FAE /* HeftMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 744ABCA3D99F1CC10E8CA0F9 /* HeftMenu.swift */; };
+		902B6FBC3D46B523C3DCE02C /* MapExplanation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A42CDDF6BC66BB9333F9FA2E /* MapExplanation.swift */; };
+		92E9AEAF727FB50E457F5DF8 /* HeftKit in Frameworks */ = {isa = PBXBuildFile; productRef = 2F6599611DEE022D4DF7F3E0 /* HeftKit */; };
+		A5FFA291AFC6B960C3E8507A /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C90B309244C9D27D163057B /* HistoryView.swift */; };
+		AF8AB68FCF53867E7F0CAB6D /* Volume.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85C5C0468A71D6C7340A4B1F /* Volume.swift */; };
+		B1150BC23A11BFAC19D58065 /* Background.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA73B5AF7B57F2111EDD099C /* Background.swift */; };
+		B64EA904092CE5EC9C35F9E8 /* MapBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 771528041F6DD55E5CCF8BE8 /* MapBrowser.swift */; };
+		BFF81B1BBFDD66AD6877DEB4 /* TrashService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAF769A0A5DDB1C3F8E1F2D1 /* TrashService.swift */; };
+		C196DACB3F970F5CB42F1B64 /* HeftWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DB40E1DDA762E5CAE7EF06C /* HeftWindow.swift */; };
+		D149328D9E49A7E5D854A078 /* AppMapCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18E8FA6F1F5BA6701F74D964 /* AppMapCanvas.swift */; };
+		D6BF61399682C75B2BF1DCDB /* MapPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25D5A0501DF897066BC09329 /* MapPage.swift */; };
+		D7032F91550FAFBA4E8CF222 /* RuleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0107F986FC8A01C607A052F /* RuleView.swift */; };
+		F4EE1214231881F512B9952F /* HeftWorker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE0E3553E86FA0B982863CF3 /* HeftWorker.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		11676BC99023131E66216447 /* Paths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Paths.swift; sourceTree = "<group>"; };
+		14F00268D1856369F69F48A2 /* Metal */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Metal; path = Heft/Metal; sourceTree = SOURCE_ROOT; };
+		18E8FA6F1F5BA6701F74D964 /* AppMapCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMapCanvas.swift; sourceTree = "<group>"; };
+		25D5A0501DF897066BC09329 /* MapPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapPage.swift; sourceTree = "<group>"; };
+		27F45172FB9B1A99F3755828 /* HeftApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeftApp.swift; sourceTree = "<group>"; };
+		2C90B309244C9D27D163057B /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+		4DB40E1DDA762E5CAE7EF06C /* HeftWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeftWindow.swift; sourceTree = "<group>"; };
+		50E863ADB0517D77E7E9CE76 /* Ledger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Ledger.swift; sourceTree = "<group>"; };
+		58DABD62FC82FEBA34413517 /* TimeMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeMachine.swift; sourceTree = "<group>"; };
+		64CE8DB5BE6379F1A3184A3B /* Heft.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Heft.icns; sourceTree = "<group>"; };
+		744ABCA3D99F1CC10E8CA0F9 /* HeftMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeftMenu.swift; sourceTree = "<group>"; };
+		771528041F6DD55E5CCF8BE8 /* MapBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapBrowser.swift; sourceTree = "<group>"; };
+		85C5C0468A71D6C7340A4B1F /* Volume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Volume.swift; sourceTree = "<group>"; };
+		8C1943B62857DEF050699AB6 /* Heft.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Heft.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9BAD89FB17D6783E451D7942 /* CleanupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CleanupView.swift; sourceTree = "<group>"; };
+		A42CDDF6BC66BB9333F9FA2E /* MapExplanation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapExplanation.swift; sourceTree = "<group>"; };
+		AA73B5AF7B57F2111EDD099C /* Background.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Background.swift; sourceTree = "<group>"; };
+		AE0E3553E86FA0B982863CF3 /* HeftWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeftWorker.swift; sourceTree = "<group>"; };
+		C0107F986FC8A01C607A052F /* RuleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RuleView.swift; sourceTree = "<group>"; };
+		C246D7B93A23FACD962F1CC4 /* HeftModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeftModel.swift; sourceTree = "<group>"; };
+		CAF769A0A5DDB1C3F8E1F2D1 /* TrashService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrashService.swift; sourceTree = "<group>"; };
+		D8790B146FC1F82117D754FE /* FixtureCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixtureCore.swift; sourceTree = "<group>"; };
+		DF446656B800B2BA92998530 /* HeftKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HeftKit; path = HeftKit; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		15FF5A21B56B7338EA2998BD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				92E9AEAF727FB50E457F5DF8 /* HeftKit in Frameworks */,
+				52B890FC6EAC1F1A58367D4B /* HeftMap in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		19D33CE202C75C7C6CCF581C = {
+			isa = PBXGroup;
+			children = (
+				DC57B6DD40C2C0C67C1DB3E1 /* Heft */,
+				B353F7A390CF2E215284C253 /* heft */,
+				D4709D29EF0E38A5360C4278 /* Packages */,
+				59EE2380815BFBA772AC72B3 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4B71ABB5F4F23AE987199729 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				18E8FA6F1F5BA6701F74D964 /* AppMapCanvas.swift */,
+				9BAD89FB17D6783E451D7942 /* CleanupView.swift */,
+				744ABCA3D99F1CC10E8CA0F9 /* HeftMenu.swift */,
+				4DB40E1DDA762E5CAE7EF06C /* HeftWindow.swift */,
+				2C90B309244C9D27D163057B /* HistoryView.swift */,
+				771528041F6DD55E5CCF8BE8 /* MapBrowser.swift */,
+				A42CDDF6BC66BB9333F9FA2E /* MapExplanation.swift */,
+				25D5A0501DF897066BC09329 /* MapPage.swift */,
+				C0107F986FC8A01C607A052F /* RuleView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		59EE2380815BFBA772AC72B3 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8C1943B62857DEF050699AB6 /* Heft.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		9FE99B59089F9209E58A8A8E /* assets */ = {
+			isa = PBXGroup;
+			children = (
+				64CE8DB5BE6379F1A3184A3B /* Heft.icns */,
+			);
+			path = assets;
+			sourceTree = "<group>";
+		};
+		B353F7A390CF2E215284C253 /* heft */ = {
+			isa = PBXGroup;
+			children = (
+				9FE99B59089F9209E58A8A8E /* assets */,
+			);
+			name = heft;
+			path = ..;
+			sourceTree = "<group>";
+		};
+		D4709D29EF0E38A5360C4278 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				DF446656B800B2BA92998530 /* HeftKit */,
+				14F00268D1856369F69F48A2 /* Metal */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		DC57B6DD40C2C0C67C1DB3E1 /* Heft */ = {
+			isa = PBXGroup;
+			children = (
+				27F45172FB9B1A99F3755828 /* HeftApp.swift */,
+				C246D7B93A23FACD962F1CC4 /* HeftModel.swift */,
+				E2DD5406C2065671F6E52BBE /* Services */,
+				4B71ABB5F4F23AE987199729 /* Views */,
+			);
+			path = Heft;
+			sourceTree = "<group>";
+		};
+		E2DD5406C2065671F6E52BBE /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				AA73B5AF7B57F2111EDD099C /* Background.swift */,
+				D8790B146FC1F82117D754FE /* FixtureCore.swift */,
+				AE0E3553E86FA0B982863CF3 /* HeftWorker.swift */,
+				50E863ADB0517D77E7E9CE76 /* Ledger.swift */,
+				11676BC99023131E66216447 /* Paths.swift */,
+				58DABD62FC82FEBA34413517 /* TimeMachine.swift */,
+				CAF769A0A5DDB1C3F8E1F2D1 /* TrashService.swift */,
+				85C5C0468A71D6C7340A4B1F /* Volume.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7A70D9408683B762569FBF85 /* Heft */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4031A4068D230D2BBB8669A8 /* Build configuration list for PBXNativeTarget "Heft" */;
+			buildPhases = (
+				E8B51DB87CC376D1D18EA364 /* Sources */,
+				DB16D80D9C8C4FF04AC0085F /* Resources */,
+				15FF5A21B56B7338EA2998BD /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Heft;
+			packageProductDependencies = (
+				2F6599611DEE022D4DF7F3E0 /* HeftKit */,
+				82E9FD2247E5F9D4D4F46435 /* HeftMap */,
+			);
+			productName = Heft;
+			productReference = 8C1943B62857DEF050699AB6 /* Heft.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F381A6052E4194B9762E7DFB /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					7A70D9408683B762569FBF85 = {
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = A3C22EEE9CE69F7EF81C60BA /* Build configuration list for PBXProject "Heft" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 19D33CE202C75C7C6CCF581C;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				8EA9070AEFEE4B4FA9EB5267 /* XCLocalSwiftPackageReference "HeftKit" */,
+				7FE00992C6EF6CBB721F5F41 /* XCLocalSwiftPackageReference "Heft/Metal" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 59EE2380815BFBA772AC72B3 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7A70D9408683B762569FBF85 /* Heft */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		DB16D80D9C8C4FF04AC0085F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5F97DF1B87D426BDB48B9900 /* Heft.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		E8B51DB87CC376D1D18EA364 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D149328D9E49A7E5D854A078 /* AppMapCanvas.swift in Sources */,
+				B1150BC23A11BFAC19D58065 /* Background.swift in Sources */,
+				14B8E17CE0349FF54248461D /* CleanupView.swift in Sources */,
+				8F0CE10013CA48A00B2C223E /* FixtureCore.swift in Sources */,
+				75D784860F308A500B55D266 /* HeftApp.swift in Sources */,
+				90184BDA8FD5C3C5EC8D0FAE /* HeftMenu.swift in Sources */,
+				024650E75D4F4DA0265D06EE /* HeftModel.swift in Sources */,
+				C196DACB3F970F5CB42F1B64 /* HeftWindow.swift in Sources */,
+				F4EE1214231881F512B9952F /* HeftWorker.swift in Sources */,
+				A5FFA291AFC6B960C3E8507A /* HistoryView.swift in Sources */,
+				292F6E9E7CB8DE57683061E3 /* Ledger.swift in Sources */,
+				B64EA904092CE5EC9C35F9E8 /* MapBrowser.swift in Sources */,
+				902B6FBC3D46B523C3DCE02C /* MapExplanation.swift in Sources */,
+				D6BF61399682C75B2BF1DCDB /* MapPage.swift in Sources */,
+				2016ED101C08CE8E64AFFAD8 /* Paths.swift in Sources */,
+				D7032F91550FAFBA4E8CF222 /* RuleView.swift in Sources */,
+				26EBD3B69237A6080185632C /* TimeMachine.swift in Sources */,
+				BFF81B1BBFDD66AD6877DEB4 /* TrashService.swift in Sources */,
+				AF8AB68FCF53867E7F0CAB6D /* Volume.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		19E29FD47B177B7C650C4BF2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleIconFile = Heft.icns;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.etphli.heft;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) HEFT_MAP";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		35D9BE8F9D9218F139B26CC2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleIconFile = Heft.icns;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.etphli.heft;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) HEFT_MAP";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		63B1EA67A3B815D2E945F48D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A978768069F4CAB1A3011BB6 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4031A4068D230D2BBB8669A8 /* Build configuration list for PBXNativeTarget "Heft" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				19E29FD47B177B7C650C4BF2 /* Debug */,
+				35D9BE8F9D9218F139B26CC2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A3C22EEE9CE69F7EF81C60BA /* Build configuration list for PBXProject "Heft" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				63B1EA67A3B815D2E945F48D /* Debug */,
+				A978768069F4CAB1A3011BB6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		7FE00992C6EF6CBB721F5F41 /* XCLocalSwiftPackageReference "Heft/Metal" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Heft/Metal;
+		};
+		8EA9070AEFEE4B4FA9EB5267 /* XCLocalSwiftPackageReference "HeftKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = HeftKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		2F6599611DEE022D4DF7F3E0 /* HeftKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HeftKit;
+		};
+		82E9FD2247E5F9D4D4F46435 /* HeftMap */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HeftMap;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F381A6052E4194B9762E7DFB /* Project object */;
+}

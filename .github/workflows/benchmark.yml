@@ -1,0 +1,47 @@
+name: Million-file benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/heft-core/src/scan/**'
+      - 'scripts/benchmark-scan.sh'
+      - 'scripts/measure-app.py'
+      - '.github/workflows/benchmark.yml'
+  pull_request:
+    paths:
+      - 'crates/heft-core/src/scan/**'
+      - 'scripts/benchmark-scan.sh'
+      - 'scripts/measure-app.py'
+      - '.github/workflows/benchmark.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: million-file-benchmark-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scan:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release app for memory measurement
+        run: scripts/package-macos.sh
+      - name: Measure CLI scans and indexed app memory
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir "$RUNNER_TEMP/heft-volume"
+          hdiutil attach -readonly -nobrowse dist/*.dmg -mountpoint "$RUNNER_TEMP/heft-volume"
+          trap 'hdiutil detach "$RUNNER_TEMP/heft-volume" -quiet' EXIT
+          export HEFT_BENCHMARK_PROGRAM="$RUNNER_TEMP/heft-volume/Heft.app/Contents/MacOS/Heft"
+          uname -mv > benchmark.txt
+          scripts/benchmark-scan.sh --million | tee -a benchmark.txt
+          cat benchmark.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: million-file-results
+          path: benchmark.txt

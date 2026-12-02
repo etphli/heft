@@ -1,0 +1,12 @@
+id = "gradle-cache"
+name = "Gradle project cache or build output"
+category = "dev-build"
+match.dir_names = [".gradle", "build"]
+match.parent_has_any = ["build.gradle", "build.gradle.kts"]
+regenerable = true
+confidence = "high"
+rebuild_cost = "minutes"
+rebuild_hint = "Run the Gradle build again."
+requires_idle_days = 7
+protect_if_in_use = true
+git_scope = "project"
