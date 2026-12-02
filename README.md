@@ -32,7 +32,7 @@ To build the app and a checksummed disk image on Apple Silicon, run the packagin
 
 ```sh
 scripts/package-macos.sh
-scripts/check-image.sh dist/Heft-0.1.0-arm64.dmg
+scripts/check-image.sh dist/Heft-0.1.1-arm64.dmg
 ```
 
 The packaging script generates Swift bindings from the Rust library, links the native executable, assembles its resources, verifies the signature, and checks the disk image. For installation and Gatekeeper details, see the [installation guide](docs/install.md).

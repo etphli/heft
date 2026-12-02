@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=${1:-0.1.0}
+version=${1:-0.1.1}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a numeric release version" >&2; exit 2; }
 export MACOSX_DEPLOYMENT_TARGET=14.0
 unset HEFT_FIXTURE_BUILD
@@ -13,9 +13,7 @@ trap 'rm -rf "$stage"' EXIT
 bundle="$stage/image/Heft.app"
 mkdir -p "$bundle/Contents/"{MacOS,Resources} dist
 install -m 755 "$bin/Heft" "$bundle/Contents/MacOS/Heft"
-for resource in "$bin"/*.bundle; do
-    [[ -d $resource ]] && ditto "$resource" "$bundle/Contents/Resources/$(basename "$resource")"
-done
+ditto "$bin/HeftMap_HeftMap.bundle" "$bundle/Contents/Resources/HeftMap_HeftMap.bundle"
 cp assets/Heft.icns "$bundle/Contents/Resources/"
 sed "s/@VERSION@/$version/g" packaging/Info.plist > "$bundle/Contents/Info.plist"
 plutil -lint "$bundle/Contents/Info.plist"

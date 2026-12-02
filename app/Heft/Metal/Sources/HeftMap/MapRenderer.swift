@@ -116,10 +116,18 @@ final class MapRenderer {
     private static func makeLibrary(device: MTLDevice) throws -> MTLLibrary {
         // Xcode may precompile the shader into the bundle; SwiftPM command-line builds ship
         // the source, which compiles in a few milliseconds on first use.
-        if let lib = try? device.makeDefaultLibrary(bundle: .module), lib.makeFunction(name: "map_vertex") != nil {
+        let resources: Bundle
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            guard let url = Bundle.main.url(forResource: "HeftMap_HeftMap", withExtension: "bundle"),
+                  let embedded = Bundle(url: url) else { throw MapRendererError.shaderMissing }
+            resources = embedded
+        } else {
+            resources = .module
+        }
+        if let lib = try? device.makeDefaultLibrary(bundle: resources), lib.makeFunction(name: "map_vertex") != nil {
             return lib
         }
-        guard let url = Bundle.module.url(forResource: "HeftMap", withExtension: "metal"),
+        guard let url = resources.url(forResource: "HeftMap", withExtension: "metal"),
               let source = try? String(contentsOf: url, encoding: .utf8)
         else { throw MapRendererError.shaderMissing }
         do { return try device.makeLibrary(source: source, options: MTLCompileOptions()) }
