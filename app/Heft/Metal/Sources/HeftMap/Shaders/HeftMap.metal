@@ -155,7 +155,7 @@ fragment float4 map_fragment(VertexOut in [[stage_in]],
     bool plinth = in.instance >= u.boxCount;
     bool selected = in.instance == u.selectedIndex && u.selectedIndex != kNone;
     bool hovered = in.instance == u.hoveredIndex && u.hoveredIndex != kNone;
-    bool dimmed = !plinth && (u.flags & 2u) && emphasis[in.instance] == 0;
+    bool dimmed = !plinth && !selected && (u.flags & 2u) && emphasis[in.instance] == 0;
 
     float3 base;
     uint pattern = 0;

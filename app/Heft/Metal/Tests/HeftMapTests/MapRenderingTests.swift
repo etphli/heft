@@ -41,14 +41,18 @@ struct MapRenderingTests {
             let b = geo.bounds(of: c.layout.box(at: i))
             let r = try #require(proj.rect(min: b.min, max: b.max))
             guard r.width >= 4, r.height >= 4 else { continue }
-            // Pixel (px, py) is covered when its center (px + 0.5) lies inside the rect.
-            let left = Int(ceil(r.minX - 0.5)), right = Int(floor(r.maxX - 0.5))
-            let top = Int(ceil(r.minY - 0.5)), bottom = Int(floor(r.maxY - 0.5))
+            // Pixel (px, py) is covered when its center (px + 0.5) lies inside the rect. The GPU
+            // snaps vertices to 1/256 px, so the CPU reference keeps centers 1/64 px clear of edges.
+            let tol: CGFloat = 1.0 / 64
+            let left = Int(ceil(r.minX - 0.5 + tol)), right = Int(ceil(r.maxX - 0.5 - tol)) - 1
+            let top = Int(ceil(r.minY - 0.5 + tol)), bottom = Int(ceil(r.maxY - 0.5 - tol)) - 1
             let midX = (left + right) / 2, midY = (top + bottom) / 2
             for (x, y) in [(midX, midY), (left, midY), (right, midY), (midX, top), (midX, bottom)] {
                 #expect(at(x, y) == i, "box \(i) pixel (\(x), \(y)) picked \(String(describing: at(x, y))) rect \(r) box \(c.layout.box(at: i))")
             }
-            for (x, y) in [(left - 1, midY), (right + 1, midY), (midX, top - 1), (midX, bottom + 1)] {
+            let outLeft = Int(floor(r.minX - 0.5 - tol)), outRight = Int(floor(r.maxX - 0.5 + tol)) + 1
+            let outTop = Int(floor(r.minY - 0.5 - tol)), outBottom = Int(floor(r.maxY - 0.5 + tol)) + 1
+            for (x, y) in [(outLeft, midY), (outRight, midY), (midX, outTop), (midX, outBottom)] {
                 #expect(at(x, y) != i, "pixel (\(x), \(y)) outside box \(i) picked it")
             }
             checked += 1
@@ -92,9 +96,13 @@ struct MapRenderingTests {
         view.keyDown(with: key("\t", code: 48))
         #expect(c.state.selectedIndex == MapNavigator.sizeOrder(c.layout)[1])
 
+        // Arrow keys move to a neighbour; from any box at least one direction has one.
         let before = c.state.selectedIndex
-        let right = String(UnicodeScalar(UInt32(NSRightArrowFunctionKey))!)
-        view.keyDown(with: key(right, code: 124))
+        let arrows: [(Int, UInt16)] = [(NSRightArrowFunctionKey, 124), (NSLeftArrowFunctionKey, 123),
+                                       (NSDownArrowFunctionKey, 125), (NSUpArrowFunctionKey, 126)]
+        for (scalar, code) in arrows where c.state.selectedIndex == before {
+            view.keyDown(with: key(String(UnicodeScalar(UInt32(scalar))!), code: code))
+        }
         #expect(c.state.selectedIndex != nil && c.state.selectedIndex != before)
 
         view.keyDown(with: key("\r", code: 36))

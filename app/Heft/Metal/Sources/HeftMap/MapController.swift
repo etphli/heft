@@ -288,8 +288,9 @@ public final class MapController: NSObject, ObservableObject {
     private func selectionDidChange(_ old: UInt32?) {
         guard old != selectedNodeID else { return }
         syncSelectedIndex()
-        let hit = state.selectedIndex.map { hit(index: $0, point: nil) }
-        onSelectionChange?(hit)
+        accessibilityCache = nil
+        let selectedHit = state.selectedIndex.map { self.hit(index: $0, point: nil) }
+        onSelectionChange?(selectedHit)
         if let i = state.selectedIndex, let v = mapView {
             let el = accessibilityElement(for: i)
             NSAccessibility.post(element: el, notification: .focusedUIElementChanged)
@@ -533,7 +534,7 @@ extension MapController: MTKViewDelegate {
 }
 
 /// One box exposed to VoiceOver. Only touched on the main thread (AppKit accessibility).
-final class MapAccessibilityElement: NSAccessibilityElement, @unchecked Sendable {
+final class MapAccessibilityElement: NSAccessibilityElement {
     let index: Int
     weak var controller: MapController?
 

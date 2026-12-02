@@ -47,7 +47,7 @@ struct MapTheme {
         background: hex(0xE7EAEF),
         plinth: hex(0xD3D8E0),
         edge: hex(0x1A2230, 0.30),
-        rim: hex(0xFFFFFF, 0.35),
+        rim: hex(0xFFFFFF, 0.2),
         selection: hex(0x141B26),
         categories: [
             (hex(0x1E9E85), .none, 0),

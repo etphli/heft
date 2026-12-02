@@ -161,10 +161,16 @@ final class HeftMapView: MTKView {
     }
 
     override var accessibilityFocusedUIElement: Any? {
-        MainActor.assumeIsolated { () -> MapAccessibilityElement? in
-            guard let c = controller, let i = c.state.selectedIndex else { return nil }
-            return c.accessibilityElement(for: i)
-        } ?? self
+        guard Thread.isMainThread else { return self }
+        // The AppKit callback is synchronous. Keep the object on the calling thread
+        // while reading the selection under its main-actor isolation.
+        nonisolated(unsafe) var focused: MapAccessibilityElement?
+        MainActor.assumeIsolated {
+            if let c = controller, let i = c.state.selectedIndex {
+                focused = c.accessibilityElement(for: i)
+            }
+        }
+        return focused ?? self
     }
 
     override func accessibilityValue() -> Any? {
