@@ -59,4 +59,8 @@ Measured on an Apple M1 running macOS 26.7.3, using release builds.
 
 Both home runs recorded 162 unreadable directories. The local million-file measurements predate inode tracking. On a hosted Apple Silicon macOS runner, the current scanner indexed 1,000,117 files in 5.24 s on the first pass (107.5 MiB peak RSS) and 4.76 s on the second (107.6 MiB). Both passes reported the fixture’s one unreadable directory. [Hosted benchmark](https://github.com/etphli/heft/actions/runs/46984203099). A separate test laid out 20,000 files in 2.21 ms after indexing. That measurement covers tile geometry. Run it with `cargo test --release -p heft-core --test map_benchmark -- --ignored --nocapture`.
 
+The release app with a 1,276,298-file home index showed **152.8 MiB median RSS** across ten one-second samples on the M1, ranging from 99.0 to 193.0 MiB. The disk image contained a 5.3 MiB app. The Metal renderer drew 20,000 boxes at 2560 × 1600 with 4× antialiasing in 2.72 ms median GPU time, with a 2.79 ms 95th percentile. These timings measure offscreen rendering.
+
+The menu-only measurement used a smaller synthetic workspace in a debug build. After the window closed, RSS settled to 27.2 MiB at 147 seconds. CPU usage averaged 1.47% of one core over a 15-second interval.
+
 Licensed under MIT OR Apache-2.0.

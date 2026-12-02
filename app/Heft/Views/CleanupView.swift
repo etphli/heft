@@ -98,7 +98,7 @@ struct CleanupView: View {
 
     private func row(_ item: Recommendation) -> some View {
         let hours = item.rebuildCost.caseInsensitiveCompare("hours") == .orderedSame
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .top, spacing: 12) {
                 if item.state == .locked {
                     Image(systemName: "lock.fill")
@@ -153,11 +153,11 @@ struct CleanupView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 5)
             } label: {
-                Text("Explain").foregroundStyle(.secondary)
+                Text("Explain").foregroundStyle(HeftColor.accent)
             }
             .font(.callout).padding(.leading, 26)
         }
-        .padding(.vertical, 7)
+        .padding(.vertical, 5)
         .disabled(model.changingFiles)
     }
 
@@ -221,6 +221,7 @@ private struct PreviewSheet: View {
                 }
             }
             .listStyle(.bordered)
+            .frame(height: min(234, CGFloat(request.candidates.count) * (requiresExtra ? 84 : 68) + 12))
             if requiresExtra {
                 Toggle("I reviewed the extra conditions shown for these items.", isOn: $extraConfirmed)
                     .toggleStyle(.checkbox)
@@ -237,7 +238,7 @@ private struct PreviewSheet: View {
             }
         }
         .padding(22)
-        .frame(width: 660, height: 390)
+        .frame(width: 660)
         .background(HeftColor.panel)
         .preferredColorScheme(.dark)
     }
@@ -262,17 +263,21 @@ struct CleanupResultView: View {
             if report.title == "Move to Trash", !successful.isEmpty {
                 Text("Moved \(sizeLabel(totalBytes(successful.compactMap { $0.item?.allocatedBytes }))) to Trash. Space is reclaimed when items are emptied.")
             }
-            if let difference = report.freeSpaceDelta {
-                let symbol = difference >= 0 ? "+" : "−"
-                Text("Measured free-space change \(symbol)\(sizeLabel(difference.magnitude)). APFS clones, snapshots, and other disk activity can affect the reading.")
-            } else if report.title != "Move to Trash", !successful.isEmpty {
-                Text("A free-space change could not be measured for this batch.")
-            }
             if let estimate = report.reclaimEstimate, !successful.isEmpty {
-                Text("The reviewed estimate was up to \(sizeLabel(estimate)).").foregroundStyle(.secondary)
+                Text("Emptied \(successful.count == 1 ? "1 item" : "\(successful.count) items"). The reclaim estimate was up to \(sizeLabel(estimate)).")
             }
             if let restored = report.restoredBytes, !successful.isEmpty {
-                Text("Restored items accounted for \(sizeLabel(restored)) of allocated space.").foregroundStyle(.secondary)
+                Text("Restored \(sizeLabel(restored)) of allocated files.")
+            }
+            if let difference = report.freeSpaceDelta {
+                let change = difference > 0 ? "rose by" : "fell by"
+                let measured = difference == 0 ? "Free space on the volume stayed the same."
+                    : "Free space on the volume \(change) \(sizeLabel(difference.magnitude))."
+                Text(measured).monospacedDigit()
+                Text("This reading includes other disk activity. APFS clones and snapshots can delay or reduce a gain.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if report.title != "Move to Trash", !successful.isEmpty {
+                Text("A free-space change could not be measured for this batch.")
             }
             DisclosureGroup(partial == 0 ? summary : "\(summary), \(partial) partially emptied", isExpanded: $details) {
                 ScrollView {

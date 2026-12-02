@@ -28,9 +28,31 @@ if otool -L "$program" | tail -n +2 | awk '{ print $1 }' | grep -Ev '^(@|/usr/li
     echo "Unexpected build-machine library dependency" >&2
     exit 1
 fi
-"$program" &
-app_pid=$!
-sleep 4
-kill -0 "$app_pid"
-kill "$app_pid"
-wait "$app_pid" || true
+xcrun swift - "$tmp/Heft.app" <<'SWIFT'
+import AppKit
+import Foundation
+
+let bundle = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+let config = NSWorkspace.OpenConfiguration()
+config.activates = false
+config.createsNewApplicationInstance = true
+config.arguments = ["-backgroundRefresh", "NO", "-notifications", "NO"]
+let app: NSRunningApplication = try await withCheckedThrowingContinuation { continuation in
+    NSWorkspace.shared.openApplication(at: bundle, configuration: config) { application, error in
+        if let application {
+            continuation.resume(returning: application)
+        } else {
+            continuation.resume(throwing: error ?? CocoaError(.executableLoad))
+        }
+    }
+}
+guard app.bundleURL?.resolvingSymlinksInPath().path == bundle.path else {
+    fatalError("Launch Services opened a different copy of Heft.")
+}
+defer { app.terminate() }
+try await Task.sleep(for: .seconds(4))
+guard app.isFinishedLaunching, !app.isTerminated else {
+    fatalError("The installed copy failed to finish launching.")
+}
+print("Launch Services opened the verified application.")
+SWIFT
