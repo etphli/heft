@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::{CancelCheck, InUse, process};
 
-const PROJECT_COMMANDS: &str = "/^(cargo|ninja|node|bun|deno|rustc|python|java|gradle|xcode|code|cursor|zed|swift|clang|make)/i";
+const PROJECT_COMMANDS: &str = "/^(cargo|ninja|node|bun|deno|rustc|python|java|gradle|xcode|code|cursor|zed|swift|clang|make|gnumake|gmake)/i";
 
 pub(super) fn inspect(
     path: &Path,

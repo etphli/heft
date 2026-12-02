@@ -1,4 +1,5 @@
 use std::fs::{self, File, FileTimes};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -412,19 +413,28 @@ fn current_project_tool_locks_an_artifact_from_a_nested_working_directory() {
     let fixture = Fixture::new();
     let project = fixture.rust_project();
     fixture.write("project/src/marker", "");
-    // With an open stdin, make waits for the fixture Makefile without running a recipe.
+    // The system make launcher may still be selecting a toolchain after spawn.
+    // The recipe signals that make is running, then waits for stdin to close.
+    let makefile = fixture.write("Makefile", "all:\n\t@echo ready; read reply || true\n");
     let mut running = Command::new("/usr/bin/make")
-        .args(["-f", "-", "-n"])
+        .arg("-f")
+        .arg(makefile)
         .env("TMPDIR", &fixture.home)
         .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .current_dir(project.join("src"))
         .spawn()
         .unwrap();
+    let mut ready = String::new();
+    BufReader::new(running.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert_eq!(ready.trim(), "ready");
     let target = project.join("target");
     let rules = no_idle_rules(&fixture);
     let snapshot = fixture.snapshot(&project, &rules);
-    let _ = running.kill();
-    running.wait().unwrap();
+    drop(running.stdin.take());
+    assert!(running.wait().unwrap().success());
     let artifact = item(&snapshot, &target);
     assert_eq!(artifact.in_use, InUse::InUse, "{:?}", artifact.reasons);
     assert_eq!(artifact.state, RecommendationState::Locked);
