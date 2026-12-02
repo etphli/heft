@@ -1,6 +1,6 @@
 //! Read-only macOS directory enumeration and immutable tree queries.
 
-mod darwin;
+pub(crate) mod darwin;
 mod refresh;
 mod tree;
 
@@ -477,6 +477,13 @@ mod tests {
         assert!(cloud.is_dataless);
         assert_eq!(cloud.status, NodeStatus::Complete);
         assert_eq!(cloud.alloc_bytes, 0);
+        assert!(tree.node_is_dataless(cloud.id));
+        for path in ["cloud", "mount", "other-device", "cycle"] {
+            assert_eq!(
+                tree.directory_at_or_above(&root.path.join(path)),
+                Some(root.parent)
+            );
+        }
         assert_eq!(
             tree.search_names("other-device", 1)[0].status,
             NodeStatus::MountSkipped

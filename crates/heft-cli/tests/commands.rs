@@ -48,8 +48,28 @@ fn cleanup_verbs_are_not_available() {
 }
 
 #[test]
+fn recommendation_help_explains_which_preferences_apply() {
+    for verb in ["recommend", "explain"] {
+        let output = cli().args([verb, "--help"]).output().unwrap();
+        assert!(output.status.success());
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.contains("Heft/rules.d"), "{help}");
+        assert!(help.contains("ignored paths and disabled rules"), "{help}");
+        assert!(help.contains("apply only in the app"), "{help}");
+    }
+}
+
+#[test]
 fn recommendation_commands_return_read_only_rule_evidence() {
     let temp = tempfile::tempdir().unwrap();
+    let rules_dir = temp.path().join("Library/Application Support/Heft/rules.d");
+    fs::create_dir_all(&rules_dir).unwrap();
+    let source = include_str!("../../../rules/builtin/rust-target.toml");
+    fs::write(
+        rules_dir.join("rust-target.toml"),
+        source.replace("cargo build", "cargo build --workspace"),
+    )
+    .unwrap();
     let project = temp.path().join("rust-project");
     let target = project.join("target");
     fs::create_dir_all(target.join("debug")).unwrap();
@@ -67,6 +87,10 @@ fn recommendation_commands_return_read_only_rule_evidence() {
     assert!(explain.status.success());
     let explain = serde_json::from_slice::<serde_json::Value>(&explain.stdout).unwrap();
     assert_eq!(explain["matched_rule_id"], "rust-target");
+    assert_eq!(
+        explain["recommendation"]["rebuild_hint"],
+        "cargo build --workspace"
+    );
     assert!(!explain["reasons"].as_array().unwrap().is_empty());
 
     let recommendations = cli()
@@ -80,5 +104,9 @@ fn recommendation_commands_return_read_only_rule_evidence() {
     let recommendations =
         serde_json::from_slice::<serde_json::Value>(&recommendations.stdout).unwrap();
     assert_eq!(recommendations[0]["rule_id"], "rust-target");
+    assert_eq!(
+        recommendations[0]["rebuild_hint"],
+        "cargo build --workspace"
+    );
     assert_eq!(fs::read(artifact).unwrap(), b"build output");
 }

@@ -27,6 +27,9 @@ struct LedgerItem: Codable, Identifiable, Sendable {
     var trashedIdentity: PathIdentity?
     var restoredPath: String?
     var reclaimEstimate: UInt64?
+    var moveTrashDirectory: String?
+    var moveTrashIdentity: PathIdentity?
+    var actionSnapshot: TrashSnapshot?
     var state: LedgerState = .moving
 }
 
@@ -45,6 +48,8 @@ struct DirectoryGrowth: Identifiable, Sendable, Equatable {
 struct HistoryData: Sendable {
     var volumes: [VolumeReading] = []
     var growth: [DirectoryGrowth] = []
+    var newlySampled: [DirectorySample] = []
+    var hasComparableScans = false
 }
 
 final class Ledger {
@@ -144,7 +149,10 @@ final class Ledger {
             guard let prior = previous[sample.path], sample.allocatedBytes > prior else { return nil }
             return .init(path: sample.path, added: sample.allocatedBytes - prior)
         }
-        return .init(volumes: volumes.reversed(), growth: growth.sorted { $0.added > $1.added })
+        let newlySampled = scans[0].filter { previous[$0.path] == nil }
+        return .init(volumes: volumes.reversed(), growth: growth.sorted { $0.added > $1.added },
+                     newlySampled: newlySampled.sorted { $0.allocatedBytes > $1.allocatedBytes },
+                     hasComparableScans: true)
     }
 
     private func rows<T: Decodable>(_ type: T.Type, in stmt: OpaquePointer) throws -> [T] {

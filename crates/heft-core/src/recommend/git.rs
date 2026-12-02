@@ -11,7 +11,9 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-use super::{GitSafety, metadata_fingerprint, process};
+use crate::scan::darwin::is_dataless;
+
+use super::{CancelCheck, GitSafety, metadata_fingerprint, process};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Evidence {
@@ -35,7 +37,7 @@ pub(super) struct Inspector {
 }
 
 impl Inspector {
-    pub fn inspect(&mut self, candidate: &Path) -> Evidence {
+    pub fn inspect(&mut self, candidate: &Path, cancel: CancelCheck<'_>) -> Evidence {
         let root = match owning_worktree(candidate) {
             Ok(Some(root)) => root,
             Ok(None) => {
@@ -54,7 +56,7 @@ impl Inspector {
             _ => return unknown(Some(root), "Candidate is a worktree root.".into()),
         };
 
-        match tracked(&root, relative) {
+        match tracked(cancel, &root, relative) {
             Ok(true) => {
                 return Evidence {
                     state: GitSafety::Dirty,
@@ -70,6 +72,7 @@ impl Inspector {
         let mut ignore_path = OsString::from("./");
         ignore_path.push(relative);
         let ignored = match git(
+            cancel,
             &root,
             [
                 OsStr::new("check-ignore"),
@@ -78,7 +81,7 @@ impl Inspector {
                 ignore_path.as_os_str(),
             ],
         ) {
-            Ok(output) if output.status.success() => true,
+            Ok(output) if output.status.success() && output.stderr.is_empty() => true,
             Ok(output) if output.status.code() == Some(1) && output.stderr.is_empty() => false,
             Ok(output) => return unknown(Some(root), output_error(&output)),
             Err(error) => return unknown(Some(root), error),
@@ -87,7 +90,7 @@ impl Inspector {
         let repository = match self
             .repositories
             .entry(root.clone())
-            .or_insert_with(|| repository(&root))
+            .or_insert_with(|| repository(cancel, &root))
         {
             Ok(repository) => repository,
             Err(message) => return unknown(Some(root), message.clone()),
@@ -137,6 +140,9 @@ fn unknown(root: Option<PathBuf>, reason: String) -> Evidence {
 fn owning_worktree(candidate: &Path) -> io::Result<Option<PathBuf>> {
     for parent in candidate.parent().into_iter().flat_map(Path::ancestors) {
         match fs::symlink_metadata(parent.join(".git")) {
+            Ok(meta) if is_dataless(&meta) => {
+                return Err(io::Error::other("Git metadata is a cloud placeholder."));
+            }
             Ok(meta) if meta.is_file() || meta.is_dir() => return Ok(Some(parent.to_owned())),
             Ok(_) => return Err(io::Error::other("Unsupported Git metadata at an ancestor.")),
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
@@ -146,13 +152,14 @@ fn owning_worktree(candidate: &Path) -> io::Result<Option<PathBuf>> {
     Ok(None)
 }
 
-fn tracked(root: &Path, relative: &Path) -> Result<bool, String> {
+fn tracked(cancel: CancelCheck<'_>, root: &Path, relative: &Path) -> Result<bool, String> {
     // Ignore pathspec metacharacters in the disk path and guard case aliases
     // on case-insensitive APFS volumes.
     let mut pathspec = b":(top,icase,literal)".to_vec();
     pathspec.extend_from_slice(relative.as_os_str().as_bytes());
     let pathspec = OsString::from_vec(pathspec);
     let index = checked_git(
+        cancel,
         root,
         ["ls-files", "--cached", "-z", "--"]
             .map(OsStr::new)
@@ -163,6 +170,7 @@ fn tracked(root: &Path, relative: &Path) -> Result<bool, String> {
         return Ok(true);
     }
     let staged_deletions = checked_git(
+        cancel,
         root,
         [
             "diff",
@@ -182,10 +190,11 @@ fn tracked(root: &Path, relative: &Path) -> Result<bool, String> {
     Ok(!staged_deletions.is_empty())
 }
 
-fn repository(root: &Path) -> Result<Repository, String> {
+fn repository(cancel: CancelCheck<'_>, root: &Path) -> Result<Repository, String> {
     // Status can run a user-configured clean filter. A repository with any
     // such driver stays unknown because inspection may not execute its code.
     let filters = git(
+        cancel,
         root,
         [
             "config",
@@ -201,7 +210,7 @@ fn repository(root: &Path) -> Result<Repository, String> {
         );
     }
 
-    let directory = checked_git(root, ["rev-parse", "--absolute-git-dir"])?;
+    let directory = checked_git(cancel, root, ["rev-parse", "--absolute-git-dir"])?;
     let Some(directory) = directory.strip_suffix(b"\n") else {
         return Err("Git did not return a metadata path.".into());
     };
@@ -211,7 +220,7 @@ fn repository(root: &Path) -> Result<Repository, String> {
     }
     let mut signature = Sha256::new();
     signature.update(directory.as_os_str().as_bytes());
-    let head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    let head = git(cancel, root, ["rev-parse", "--verify", "--quiet", "HEAD"])?;
     if !head.stderr.is_empty() || !matches!(head.status.code(), Some(0 | 1)) {
         return Err(output_error(&head));
     }
@@ -219,7 +228,7 @@ fn repository(root: &Path) -> Result<Repository, String> {
     let mut activity = 0;
     for name in ["HEAD", "index", "logs/HEAD"] {
         match fs::symlink_metadata(directory.join(name)) {
-            Ok(meta) if meta.is_file() => {
+            Ok(meta) if meta.is_file() && !is_dataless(&meta) => {
                 signature.update(metadata_fingerprint(&meta));
                 activity = activity.max(meta.mtime());
             }
@@ -232,7 +241,7 @@ fn repository(root: &Path) -> Result<Repository, String> {
 
     let mut details = Vec::new();
     if fs::symlink_metadata(root.join(".git")).is_ok_and(|meta| meta.is_file()) {
-        let worktrees = checked_git(root, ["worktree", "list", "--porcelain", "-z"])?;
+        let worktrees = checked_git(cancel, root, ["worktree", "list", "--porcelain", "-z"])?;
         let mut records = worktrees.split(|byte| *byte == 0);
         let Some(record) = records.find(|field| {
             field
@@ -270,6 +279,7 @@ fn repository(root: &Path) -> Result<Repository, String> {
     }
 
     let status = checked_git(
+        cancel,
         root,
         [
             "status",
@@ -290,10 +300,11 @@ fn repository(root: &Path) -> Result<Repository, String> {
 }
 
 fn checked_git(
+    cancel: CancelCheck<'_>,
     root: &Path,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
 ) -> Result<Vec<u8>, String> {
-    let output = git(root, args)?;
+    let output = git(cancel, root, args)?;
     if output.status.success() && output.stderr.is_empty() {
         Ok(output.stdout)
     } else {
@@ -302,6 +313,7 @@ fn checked_git(
 }
 
 fn git(
+    cancel: CancelCheck<'_>,
     root: &Path,
     args: impl IntoIterator<Item = impl AsRef<OsStr>>,
 ) -> Result<process::Output, String> {
@@ -320,7 +332,9 @@ fn git(
         .ok_or_else(|| "Git is unavailable.".to_owned())?;
     let mut command = Command::new(executable);
     command
-        .current_dir(root)
+        .current_dir("/")
+        .arg("-C")
+        .arg(root)
         .args([
             "-c",
             "core.fsmonitor=false",
@@ -332,7 +346,7 @@ fn git(
             "core.precomposeUnicode=true",
         ])
         .args(args);
-    process::run(&mut command, Duration::from_secs(3)).map_err(|error| error.to_string())
+    process::run(&mut command, Duration::from_secs(3), cancel).map_err(|error| error.to_string())
 }
 
 fn output_error(output: &process::Output) -> String {

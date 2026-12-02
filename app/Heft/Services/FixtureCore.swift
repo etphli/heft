@@ -14,8 +14,22 @@ struct NodeSummary: Sendable {
     var allocatedBytes: UInt64
     var fileCount: UInt64
     var isDirectory: Bool
+    var status = ScanNodeStatus.complete
     var isUnreadable = false
     var isDataless = false
+}
+
+enum ScanNodeStatus: Sendable { case complete, unreadablePrivacy, ioError, mountSkipped, duplicateDirectory }
+
+struct ScanCoverage: Sendable {
+    var unreadablePrivacy: UInt64 = 0
+    var ioErrors: UInt64 = 0
+    var mountsSkipped: UInt64 = 0
+    var dataless: UInt64 = 0
+}
+
+struct PathExplanation: Sendable {
+    let reasons: [String]
 }
 
 enum RecommendationState: Sendable { case ready, needsExtraConfirm, locked }
@@ -58,13 +72,16 @@ final class HeftScanControl: @unchecked Sendable {
 }
 
 struct HeftSnapshot: Sendable {
+    let identity = UUID()
     let roots: [NodeSummary]
     let ruleErrors: [String] = []
     let unreadableCount: UInt64 = 0
+    let coverage = ScanCoverage()
     let nodes: [NodeSummary]
     let candidates: [Recommendation]
     let disabledRules: [String]
     let ignoredPaths: [String]
+    let allowGenericBuilds: Bool
 
     func children(nodeID: UInt32, limit: UInt32, offset: UInt32) throws -> [NodeSummary] {
         let parent = try node(id: nodeID)
@@ -79,6 +96,35 @@ struct HeftSnapshot: Sendable {
         return node
     }
 
+    func lineage(id: UInt32) throws -> [NodeSummary] {
+        var current = try node(id: id)
+        var levels = [current]
+        while !roots.contains(where: { $0.id == current.id }),
+              let parent = nodes.first(where: { $0.path == SafePath.parent(of: current.path) }) {
+            levels.append(parent)
+            current = parent
+        }
+        return levels.reversed()
+    }
+
+    func directoryLineage(path: String) -> [NodeSummary] {
+        let directory = nodes.filter { $0.canBrowse && SafePath.within(path, $0.path) }
+            .max { $0.path.count < $1.path.count }
+        return directory.flatMap { try? lineage(id: $0.id) } ?? []
+    }
+
+    func explainNode(id: UInt32, disabledRules: [String], ignoredPaths: [String]) throws -> PathExplanation {
+        let node = try node(id: id)
+        if ignoredPaths.contains(where: { SafePath.within(node.path, $0) || SafePath.within($0, node.path) }) {
+            return .init(reasons: ["This path is on the ignore list."])
+        }
+        let checked = try withRecommendationOptions(disabledRules: disabledRules, ignoredPaths: ignoredPaths,
+                                                    allowGenericBuilds: allowGenericBuilds)
+            .checkRecommendations(control: HeftScanControl())
+        let match = checked.candidates.first { $0.path == node.path }
+        return .init(reasons: match?.reasons ?? ["No enabled cleanup rule matches this path and its sentinels."])
+    }
+
     func searchNames(_ query: String, limit: UInt32) throws -> [NodeSummary] {
         Array(nodes.filter { $0.name.localizedCaseInsensitiveContains(query) }.prefix(Int(limit)))
     }
@@ -91,7 +137,8 @@ struct HeftSnapshot: Sendable {
         [
             ("rust-target", "Rust build output", "High"),
             ("chromium-style-build", "Chromium build output", "High"),
-            ("js-framework-cache", "JavaScript framework cache", "High")
+            ("js-framework-cache", "JavaScript framework cache", "High"),
+            ("generic-build", "Unidentified build directory", "Low")
         ].map { id, name, confidence in
             let matches = candidates.filter { $0.ruleID == id }
             return .init(id: id, name: name, category: "Development builds", confidence: confidence,
@@ -101,52 +148,21 @@ struct HeftSnapshot: Sendable {
 
     func recommendations() throws -> [Recommendation] { candidates }
 
-    func revalidate(id: UInt64, extraConfirmed: Bool) throws {
-        guard let item = candidates.first(where: { $0.id == id }), item.state != .locked,
-              item.state != .needsExtraConfirm || extraConfirmed,
-              try PathIdentity.read(item.path) == item.identity else {
-            throw OperationError("The fixture item changed since preview.")
-        }
-        let parent = URL(fileURLWithPath: SafePath.parent(of: item.path))
-        let marker = item.ruleID == "rust-target" ? parent.appendingPathComponent("Cargo.toml")
-            : URL(fileURLWithPath: item.path).appendingPathComponent("args.gn")
-        guard FileManager.default.fileExists(atPath: marker.path) else {
-            throw OperationError("The fixture's rule evidence changed.")
-        }
+    func withRecommendationOptions(
+        disabledRules: [String], ignoredPaths: [String], allowGenericBuilds: Bool = false
+    ) -> HeftSnapshot {
+        .init(roots: roots, nodes: nodes, candidates: [], disabledRules: disabledRules,
+              ignoredPaths: ignoredPaths, allowGenericBuilds: allowGenericBuilds)
     }
 
-    func rescan(paths: [String], control: HeftScanControl) throws -> HeftSnapshot {
-        try HeftClient.scan(roots: roots.map(\.path), disabledRules: disabledRules,
-                            ignoredPaths: ignoredPaths, control: control) { _ in }
-    }
-}
-
-enum HeftClient {
-    static func scan(
-        roots: [String], disabledRules: [String], ignoredPaths: [String],
-        control: HeftScanControl, progress: @escaping @Sendable (ScanProgress) -> Void
-    ) throws -> HeftSnapshot {
+    func checkRecommendations(control: HeftScanControl) throws -> HeftSnapshot {
+        try control.check()
         let manager = FileManager.default
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .fileAllocatedSizeKey]
-        var nodes: [NodeSummary] = []
-        func read(_ url: URL) throws -> NodeSummary {
-            try control.check()
-            let values = try url.resourceValues(forKeys: keys)
-            let directory = values.isDirectory == true && values.isSymbolicLink != true
-            let descendants = directory ? try manager.contentsOfDirectory(
-                at: url, includingPropertiesForKeys: Array(keys)).map(read) : []
-            let bytes = directory ? totalBytes(descendants.map(\.allocatedBytes))
-                : UInt64(clamping: values.isSymbolicLink == true ? 0 : values.fileAllocatedSize ?? 0)
-            let count = directory ? totalBytes(descendants.map(\.fileCount)) : 1
-            let row = NodeSummary(id: UInt32(nodes.count), name: url.lastPathComponent, path: url.path,
-                                  allocatedBytes: bytes, fileCount: count, isDirectory: directory)
-            nodes.append(row)
-            progress(.init(filesSeen: UInt64(nodes.count), allocatedBytes: bytes, currentPath: url.path))
-            return row
-        }
-        let rootNodes = try roots.map { try read(URL(fileURLWithPath: $0)) }
         let candidates = try nodes.compactMap { node -> Recommendation? in
-            guard node.isDirectory, !ignoredPaths.contains(where: { SafePath.within(node.path, $0) }) else { return nil }
+            try control.check()
+            guard node.isDirectory, !ignoredPaths.contains(where: {
+                SafePath.within(node.path, $0) || SafePath.within($0, node.path)
+            }) else { return nil }
             let parent = SafePath.parent(of: node.path)
             switch node.name {
             case "target" where manager.fileExists(atPath: parent + "/Cargo.toml") &&
@@ -163,11 +179,76 @@ enum HeftClient {
                              reasons: [locked ? "This build folder contains tracked files."
                                        : "args.gn identifies Chromium build output. Rebuilding can take hours."],
                              identity: try PathIdentity.read(node.path))
+            case "build", "out":
+                guard !disabledRules.contains("generic-build") else { return nil }
+                return .init(id: UInt64(node.id), path: node.path, ruleID: "generic-build",
+                             allocatedBytes: node.allocatedBytes, confidence: "Low", rebuildCost: "Manual",
+                             rebuildHint: "Verify that every file can be regenerated.",
+                             state: allowGenericBuilds ? .needsExtraConfirm : .locked,
+                             reasons: [allowGenericBuilds ? "These files may be irreplaceable."
+                                       : "Unidentified build folders are view-only by default."],
+                             identity: try PathIdentity.read(node.path))
             default: return nil
             }
         }.sorted { $0.allocatedBytes > $1.allocatedBytes }
-        return .init(roots: rootNodes, nodes: nodes, candidates: candidates,
-                     disabledRules: disabledRules, ignoredPaths: ignoredPaths)
+        return .init(roots: roots, nodes: nodes, candidates: candidates,
+                     disabledRules: disabledRules, ignoredPaths: ignoredPaths, allowGenericBuilds: allowGenericBuilds)
+    }
+
+    func revalidate(id: UInt64, extraConfirmed: Bool) throws {
+        guard let item = candidates.first(where: { $0.id == id }), item.state != .locked,
+              item.state != .needsExtraConfirm || extraConfirmed,
+              try PathIdentity.read(item.path) == item.identity else {
+            throw OperationError("The fixture item changed since preview.")
+        }
+        if item.ruleID == "generic-build" { return }
+        let parent = URL(fileURLWithPath: SafePath.parent(of: item.path))
+        let marker = item.ruleID == "rust-target" ? parent.appendingPathComponent("Cargo.toml")
+            : URL(fileURLWithPath: item.path).appendingPathComponent("args.gn")
+        guard FileManager.default.fileExists(atPath: marker.path) else {
+            throw OperationError("The fixture's rule evidence changed.")
+        }
+    }
+
+    func rescan(paths: [String], control: HeftScanControl) throws -> HeftSnapshot {
+        try HeftClient.scan(roots: roots.map(\.path), disabledRules: disabledRules,
+                            ignoredPaths: ignoredPaths, control: control) { _ in }
+            .withRecommendationOptions(disabledRules: disabledRules, ignoredPaths: ignoredPaths,
+                                       allowGenericBuilds: allowGenericBuilds)
+    }
+}
+
+enum HeftClient {
+    static func scan(
+        roots: [String], disabledRules: [String], ignoredPaths: [String],
+        control: HeftScanControl, progress: @escaping @Sendable (ScanProgress) -> Void
+    ) throws -> HeftSnapshot {
+        let manager = FileManager.default
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .fileAllocatedSizeKey]
+        var nodes: [NodeSummary] = []
+        func read(_ url: URL, path: String) throws -> NodeSummary {
+            try control.check()
+            let values = try url.resourceValues(forKeys: keys)
+            let directory = values.isDirectory == true && values.isSymbolicLink != true
+            let descendants = directory ? try manager.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: Array(keys)).map { child in
+                    try read(child, path: (path as NSString).appendingPathComponent(child.lastPathComponent))
+                } : []
+            let bytes = directory ? totalBytes(descendants.map(\.allocatedBytes))
+                : UInt64(clamping: values.isSymbolicLink == true ? 0 : values.fileAllocatedSize ?? 0)
+            let count = directory ? totalBytes(descendants.map(\.fileCount)) : 1
+            let row = NodeSummary(id: UInt32(nodes.count), name: url.lastPathComponent, path: path,
+                                  allocatedBytes: bytes, fileCount: count, isDirectory: directory)
+            nodes.append(row)
+            progress(.init(filesSeen: UInt64(nodes.count), allocatedBytes: bytes, currentPath: url.path))
+            return row
+        }
+        let rootNodes = try roots.map { root in
+            let path = try SafePath.resolvingExisting(root)
+            return try read(URL(fileURLWithPath: path), path: path)
+        }
+        return .init(roots: rootNodes, nodes: nodes, candidates: [],
+                     disabledRules: disabledRules, ignoredPaths: ignoredPaths, allowGenericBuilds: false)
     }
 }
 

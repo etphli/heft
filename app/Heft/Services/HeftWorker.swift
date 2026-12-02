@@ -23,7 +23,9 @@ actor HeftWorker {
                             control: control, progress: progress)
     }
 
-    func entries(before: Date? = nil) throws -> [LedgerItem] { try ledger().entries(before: before) }
+    func entries(before: Date? = nil) throws -> [LedgerItem] { try trash().entries(before: before) }
+
+    func previewEmpty(_ ids: [UUID]) throws -> EmptyTrashPreview { try trash().previewEmpty(ids) }
 
     func rescan(_ snapshot: HeftSnapshot, paths: [String], control: HeftScanControl) throws -> HeftSnapshot {
         try snapshot.rescan(paths: paths, control: control)
@@ -60,26 +62,23 @@ actor HeftWorker {
         }
     }
 
-    func actOnTrash(
-        _ entries: [LedgerItem], action: TrashAction, pollCount: Int = 10
-    ) async throws -> CleanupReport {
+    func actOnTrash(_ action: TrashAction, pollCount: Int = 10) async throws -> CleanupReport {
         let service = try trash()
-        let devices = Set(entries.map(\.originalIdentity.device))
         // A single volume delta is meaningful only when the batch is on one mounted volume.
-        let measureAt = devices.count == 1 ? entries.first?.trashPath : nil
+        let measureAt = action.measurementPath
         let before = measureAt.flatMap { try? VolumeReading.read(at: SafePath.parent(of: $0)) }
-        let results = switch action {
-        case .restore: service.restore(entries.map(\.id), alongside: false)
-        case .restoreAlongside: service.restore(entries.map(\.id), alongside: true)
-        case .empty: service.empty(entries.map(\.id))
+        var report: CleanupReport
+        switch action {
+        case let .restore(entries, alongside):
+            let results = service.restore(entries.map(\.id), alongside: alongside)
+            report = .init(title: alongside ? "Restore Alongside" : "Restore", results: results,
+                           restoredBytes: totalBytes(results.compactMap(\.reviewedBytes)))
+        case let .empty(preview):
+            let results = service.empty(preview)
+            report = .init(title: "Empty selected Heft items", results: results,
+                           reclaimEstimate: totalBytes(results.compactMap(\.reviewedBytes)))
         }
-        var report = CleanupReport(title: action.title, results: results)
-        if action == .empty {
-            report.reclaimEstimate = totalBytes(results.compactMap { result in
-                result.item.map { $0.reclaimEstimate ?? $0.allocatedBytes }
-            })
-        }
-        if results.contains(where: \.succeeded), let measureAt, let before {
+        if report.results.contains(where: { $0.succeeded || $0.partiallyEmptied }), let measureAt, let before {
             for attempt in 0...pollCount {
                 if attempt > 0 {
                     do { try await Task.sleep(for: .seconds(1)) }
@@ -105,14 +104,16 @@ actor HeftWorker {
     }
 }
 
-enum TrashAction {
-    case restore, restoreAlongside, empty
+enum TrashAction: Sendable {
+    case restore([LedgerItem], alongside: Bool)
+    case empty(EmptyTrashPreview)
 
-    var title: String {
+    var measurementPath: String? {
         switch self {
-        case .restore: "Restore"
-        case .restoreAlongside: "Restore Alongside"
-        case .empty: "Empty selected Heft items"
+        case let .restore(items, _):
+            Set(items.map(\.originalIdentity.device)).count == 1 ? items.first?.trashPath : nil
+        case let .empty(preview):
+            Set(preview.items.map(\.device)).count == 1 ? preview.items.first?.trashPath : nil
         }
     }
 }

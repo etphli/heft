@@ -21,12 +21,12 @@ target_dir="$(cargo metadata --locked --no-deps --format-version 1 | /usr/bin/pl
 stage="$(mktemp -d "${TMPDIR:-/tmp}/heft-core.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
-cargo build --locked -p heft-ffi --bin heft-bindgen --features bindgen
+cargo build --locked -p heft-ffi --bin heft-bindgen --features bindgen --profile "$cargo_profile"
 cargo build --locked -p heft-ffi --lib --profile "$cargo_profile"
 
 mkdir -p "$stage/Headers"
 library="$target_dir/$profile_dir/libheft_ffi.a"
-"$target_dir/debug/heft-bindgen" "$library" "$stage/Headers" \
+"$target_dir/$profile_dir/heft-bindgen" "$library" "$stage/Headers" \
     --metadata-no-deps --swift-sources --headers --modulemap \
     --module-name HeftCoreFFI --modulemap-filename module.modulemap
 mv "$stage/Headers/HeftKit.swift" "$stage/HeftKit.swift"

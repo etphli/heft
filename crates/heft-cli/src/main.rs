@@ -11,6 +11,9 @@ use heft_core::rules::RuleSet;
 use heft_core::scan::{NodeId, NodeKind, NodeStatus, NodeSummary, ScanOptions, ScanTree, scan};
 use serde::Serialize;
 
+const RECOMMENDATION_PREFERENCES: &str = "Uses built-in rules and user rule files in ~/Library/Application Support/Heft/rules.d. \
+The app's ignored paths and disabled rules apply only in the app.";
+
 #[derive(Parser)]
 #[command(version, about = "Explore allocated disk space on macOS")]
 struct Args {
@@ -33,8 +36,10 @@ enum Command {
         limit: usize,
     },
     /// Evaluate known cleanup rules and show safety checks without changing files.
+    #[command(after_help = RECOMMENDATION_PREFERENCES)]
     Recommend { paths: Vec<PathBuf> },
     /// Explain the rule match and safety checks for one path.
+    #[command(after_help = RECOMMENDATION_PREFERENCES)]
     Explain { path: PathBuf },
 }
 
@@ -204,14 +209,15 @@ fn run(args: Args, out: &mut impl Write) -> io::Result<()> {
 fn recommendation_context() -> io::Result<(RuleSet, RecommendationOptions)> {
     let home =
         std::env::home_dir().ok_or_else(|| io::Error::other("home directory unavailable"))?;
-    let rules = RuleSet::load(&home);
+    let options = RecommendationOptions::new(home);
+    let rules = RuleSet::load(&options.home);
     for issue in rules.issues() {
         eprintln!(
             "heft-cli: invalid rule in {:?}: {}",
             issue.path, issue.message
         );
     }
-    Ok((rules, RecommendationOptions::new(home)))
+    Ok((rules, options))
 }
 
 fn top_directories(tree: &ScanTree, limit: usize) -> Vec<Row> {

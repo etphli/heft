@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use heft_core::recommend::{
@@ -9,12 +9,15 @@ use heft_core::recommend::{
 use heft_core::rules::RuleSet;
 use heft_core::scan::ScanTree;
 
-use crate::{BridgeError, FileIdentity, Recommendation, RecommendationState, RuleSummary};
+use crate::scan::RustScanControl;
+use crate::{
+    BridgeError, FileIdentity, PathExplanation, Recommendation, RecommendationState, RuleSummary,
+};
 
 pub(crate) struct Recommendations {
     options: RecommendationOptions,
     disabled_rules: Vec<String>,
-    rules: RuleSet,
+    rules: OnceLock<RuleSet>,
     assessment: OnceLock<Assessment>,
 }
 
@@ -25,11 +28,10 @@ struct Assessment {
 
 impl Recommendations {
     pub fn new(options: RecommendationOptions, disabled_rules: Vec<String>) -> Self {
-        let rules = load_rules(&options, &disabled_rules);
         Self {
             options,
             disabled_rules,
-            rules,
+            rules: OnceLock::new(),
             assessment: OnceLock::new(),
         }
     }
@@ -42,8 +44,45 @@ impl Recommendations {
         Self::new(self.options.clone(), self.disabled_rules.clone())
     }
 
-    pub fn rule_errors(&self) -> Vec<String> {
+    pub fn with_options(
+        &self,
+        disabled_rules: Vec<String>,
+        ignored_paths: Vec<String>,
+        allow_generic_builds: Option<bool>,
+    ) -> Self {
+        let mut options = self.options.clone();
+        options.ignored_paths = ignored_paths.into_iter().map(PathBuf::from).collect();
+        if let Some(allow) = allow_generic_builds {
+            options.allow_generic_builds = allow;
+        }
+        Self::new(options, disabled_rules)
+    }
+
+    pub fn checked(&self, tree: &ScanTree, control: &RustScanControl) -> Result<Self, BridgeError> {
+        control.check()?;
+        let checked = self.refreshed();
+        let result = recommend::recommendations_cancellable(
+            tree,
+            checked.rule_set(),
+            &checked.options,
+            &|| control.is_cancelled(),
+        );
+        control.check()?;
+        let assessment = Assessment::new(result.map_err(BridgeError::failure)?);
+        control.check()?;
+        Ok(Self {
+            assessment: OnceLock::from(assessment),
+            ..checked
+        })
+    }
+
+    fn rule_set(&self) -> &RuleSet {
         self.rules
+            .get_or_init(|| load_rules(&self.options, &self.disabled_rules))
+    }
+
+    pub fn rule_errors(&self) -> Vec<String> {
+        self.rule_set()
             .issues()
             .iter()
             .map(|issue| format!("{}: {}", issue.path.display(), issue.message))
@@ -57,7 +96,7 @@ impl Recommendations {
             *count += 1;
             *bytes = bytes.saturating_add(item.alloc_bytes);
         }
-        self.rules
+        self.rule_set()
             .rules()
             .iter()
             .map(|rule| {
@@ -84,6 +123,14 @@ impl Recommendations {
             .collect()
     }
 
+    pub fn explain(&self, path: &Path) -> PathExplanation {
+        let explanation = recommend::explain_path(path, self.rule_set(), &self.options);
+        PathExplanation {
+            matched_rule_id: explanation.matched_rule_id,
+            reasons: explanation.reasons,
+        }
+    }
+
     pub fn revalidate(&self, id: u64, extra_confirmed: bool) -> Result<(), BridgeError> {
         let assessment = self
             .assessment
@@ -99,20 +146,29 @@ impl Recommendations {
 
     fn assess(&self, tree: &ScanTree) -> &Assessment {
         self.assessment.get_or_init(|| {
-            let snapshot = recommend::recommendations(tree, &self.rules, &self.options);
-            let colors = snapshot
-                .items()
-                .iter()
-                .map(|item| {
-                    let color = match item.state {
-                        CoreState::Ready => 0,
-                        CoreState::NeedsExtraConfirm | CoreState::Locked => 1,
-                    };
-                    (item.path.clone(), color)
-                })
-                .collect();
-            Assessment { snapshot, colors }
+            Assessment::new(recommend::recommendations(
+                tree,
+                self.rule_set(),
+                &self.options,
+            ))
         })
+    }
+}
+
+impl Assessment {
+    fn new(snapshot: RecommendationSnapshot) -> Self {
+        let colors = snapshot
+            .items()
+            .iter()
+            .map(|item| {
+                let color = match item.state {
+                    CoreState::Ready => 0,
+                    CoreState::NeedsExtraConfirm | CoreState::Locked => 1,
+                };
+                (item.path.clone(), color)
+            })
+            .collect();
+        Self { snapshot, colors }
     }
 }
 

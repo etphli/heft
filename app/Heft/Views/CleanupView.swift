@@ -65,7 +65,7 @@ struct CleanupView: View {
         .sheet(item: $emptyPreview) { request in
             EmptyTrashSheet(request: request) {
                 emptyPreview = nil
-                model.act(.empty, on: request.items)
+                model.act(.empty(request))
             }
         }
     }
@@ -107,8 +107,7 @@ struct CleanupView: View {
                         .accessibilityLabel("Locked")
                 } else {
                     Toggle(isOn: Binding(get: { model.selected.contains(item.id) }, set: { selected in
-                        if selected { model.selected.insert(item.id) }
-                        else { model.selected.remove(item.id) }
+                        model.setRecommendationSelected(item.id, selected: selected)
                     })) { Text("Select \(item.path)") }
                     .toggleStyle(.checkbox)
                     .labelsHidden()
@@ -174,9 +173,9 @@ struct CleanupView: View {
             }
             Spacer()
             if !recentlyMoved.isEmpty {
-                Button("Undo") { model.act(.restore, on: recentlyMoved) }
+                Button("Undo") { model.act(.restore(recentlyMoved, alongside: false)) }
                     .disabled(model.scanning || model.changingFiles)
-                Button("Empty Trash…") { emptyPreview = .init(items: recentlyMoved) }
+                Button("Empty Trash…") { Task { emptyPreview = await model.previewEmpty(recentlyMoved) } }
                     .disabled(model.scanning || model.changingFiles)
             } else if model.entries.contains(where: { $0.state == .trashed }) {
                 Button("Review Trash…") { model.tab = .history }
@@ -206,7 +205,9 @@ private struct PreviewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Preview move to Trash").font(.title2.bold())
-            Text("Review these \(request.candidates.count) selected paths. Heft will check each item again before moving it. Emptying Trash is a separate action.")
+            Text(request.candidates.count == 1
+                 ? "Heft will check this item again before moving it. Emptying Trash is a separate action."
+                 : "Heft will check these \(request.candidates.count) items again before moving them. Emptying Trash is a separate action.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             List {
@@ -228,7 +229,8 @@ private struct PreviewSheet: View {
                 Text("Up to \(sizeLabel(totalBytes(request.candidates.map(\.estimate)))) after emptying")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button("Move to Trash") { model.move(request, extraConfirmed: extraConfirmed) }
                     .buttonStyle(.borderedProminent)
                     .disabled(requiresExtra && !extraConfirmed)
@@ -236,6 +238,8 @@ private struct PreviewSheet: View {
         }
         .padding(22)
         .frame(width: 660, height: 390)
+        .background(HeftColor.panel)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -246,7 +250,9 @@ struct CleanupResultView: View {
 
     var body: some View {
         let successful = report.results.filter(\.succeeded)
-        let failures = report.results.count - successful.count
+        let partial = report.results.filter(\.partiallyEmptied).count
+        let failures = report.results.count - successful.count - partial
+        let summary = "\(successful.count) completed, \(failures) skipped or failed"
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(report.title).font(.headline)
@@ -265,7 +271,10 @@ struct CleanupResultView: View {
             if let estimate = report.reclaimEstimate, !successful.isEmpty {
                 Text("The reviewed estimate was up to \(sizeLabel(estimate)).").foregroundStyle(.secondary)
             }
-            DisclosureGroup("\(successful.count) completed, \(failures) skipped or failed", isExpanded: $details) {
+            if let restored = report.restoredBytes, !successful.isEmpty {
+                Text("Restored items accounted for \(sizeLabel(restored)) of allocated space.").foregroundStyle(.secondary)
+            }
+            DisclosureGroup(partial == 0 ? summary : "\(summary), \(partial) partially emptied", isExpanded: $details) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(report.results) { result in

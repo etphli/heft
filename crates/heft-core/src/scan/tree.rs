@@ -379,6 +379,12 @@ impl ScanTree {
         self.nodes.get(id as usize).map(|node| node.status)
     }
 
+    pub fn node_is_dataless(&self, id: NodeId) -> bool {
+        self.nodes
+            .get(id as usize)
+            .is_some_and(|node| node.flags & DATALESS != 0)
+    }
+
     pub fn node_alloc_bytes(&self, id: NodeId) -> Option<u64> {
         self.nodes.get(id as usize).map(|node| node.alloc)
     }
@@ -467,6 +473,33 @@ impl ScanTree {
     pub fn node_path(&self, id: NodeId) -> Option<PathBuf> {
         let path = self.node_disk_path(id)?;
         Some(display_path(&path))
+    }
+
+    /// Follow an indexed display path as far as it still has browsable folders.
+    pub fn directory_at_or_above(&self, path: &Path) -> Option<NodeId> {
+        let browsable = |id| {
+            self.node_kind(id) == Some(NodeKind::Directory)
+                && self.node_status(id) == Some(NodeStatus::Complete)
+                && !self.node_is_dataless(id)
+        };
+        let (mut id, remaining) = self
+            .roots
+            .iter()
+            .copied()
+            .filter(|&id| browsable(id))
+            .filter_map(|id| Some((id, path.strip_prefix(self.node_path(id)?).ok()?)))
+            .min_by_key(|(_, remaining)| remaining.components().count())?;
+
+        for part in remaining.components() {
+            let Some(child) = self
+                .child_ids(id)
+                .find(|&child| self.node_name(child) == Some(part.as_os_str()) && browsable(child))
+            else {
+                break;
+            };
+            id = child;
+        }
+        Some(id)
     }
 
     pub fn node_children(

@@ -1,9 +1,12 @@
 use std::{
     ffi::{CString, OsStr},
+    fs::Metadata as FileMetadata,
     io,
+    marker::PhantomData,
     mem::MaybeUninit,
     os::{
         fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+        macos::fs::MetadataExt,
         unix::ffi::OsStrExt,
     },
     path::{Component, Path},
@@ -151,9 +154,24 @@ pub(super) fn root_metadata(path: &Path) -> io::Result<Metadata> {
     }
 }
 
+pub(crate) fn is_dataless(metadata: &FileMetadata) -> bool {
+    #[cfg(test)]
+    if TEST_PLACEHOLDER.get() == Some((metadata.st_dev(), metadata.st_ino())) {
+        return true;
+    }
+    metadata.st_flags() & DATALESS != 0
+}
+
+#[cfg(test)]
+thread_local! {
+    // Model a placeholder using fixture metadata, without involving a file provider.
+    static TEST_PLACEHOLDER: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
+
 // sys/resource.h. Set the thread policy even if the embedding app opts
 // into materialization globally.
 const MATERIALIZE_DATALESS: i32 = 3;
+const PROCESS_SCOPE: i32 = 0;
 const THREAD_SCOPE: i32 = 1;
 const MATERIALIZE_OFF: i32 = 1;
 
@@ -163,14 +181,27 @@ unsafe extern "C" {
 }
 
 pub(super) fn disable_materialization() -> io::Result<()> {
-    // Both constants are defined by sys/resource.h for this syscall.
-    if unsafe { setiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE, MATERIALIZE_OFF) } < 0 {
+    disable_materialization_at(THREAD_SCOPE)
+}
+
+/// Use from a forked inspection child, before exec. The policy survives exec.
+pub(crate) fn disable_child_materialization() -> io::Result<()> {
+    disable_materialization_at(PROCESS_SCOPE)
+}
+
+fn disable_materialization_at(scope: i32) -> io::Result<()> {
+    // The scope and policy are defined in sys/resource.h.
+    if unsafe { setiopolicy_np(MATERIALIZE_DATALESS, scope, MATERIALIZE_OFF) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
 }
 
-pub(super) struct MaterializationGuard(i32);
+pub(crate) struct MaterializationGuard {
+    original: i32,
+    // Only the thread that changed the policy may restore it.
+    _thread_local: PhantomData<*mut ()>,
+}
 
 impl MaterializationGuard {
     pub fn new() -> io::Result<Self> {
@@ -180,14 +211,17 @@ impl MaterializationGuard {
             return Err(io::Error::last_os_error());
         }
         disable_materialization()?;
-        Ok(Self(original))
+        Ok(Self {
+            original,
+            _thread_local: PhantomData,
+        })
     }
 }
 
 impl Drop for MaterializationGuard {
     fn drop(&mut self) {
         // The policy was read from this thread before the scan.
-        unsafe { setiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE, self.0) };
+        unsafe { setiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE, self.original) };
     }
 }
 
@@ -375,5 +409,175 @@ fn take_if<const N: usize>(bytes: &mut &[u8], bits: u32, attr: u32) -> Option<[u
         take(bytes)
     } else {
         Some([0; N])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recommend::{
+        GitSafety, RecommendationOptions, RecommendationState, RevalidationError, explain_path,
+        recommendations,
+    };
+    use crate::rules::RuleSet;
+    use crate::scan::{ScanOptions, scan};
+    use std::fs;
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    fn mark_placeholder(path: &Path) {
+        let metadata = fs::symlink_metadata(path).unwrap();
+        TEST_PLACEHOLDER.set(Some((metadata.st_dev(), metadata.st_ino())));
+    }
+
+    #[test]
+    fn placeholders_cannot_supply_package_build_evidence() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let dist = home.join("project/dist");
+        fs::create_dir_all(&dist).unwrap();
+        let bundle = dist.join("bundle.js");
+        fs::write(&bundle, "build output").unwrap();
+        let manifest = home.join("project/package.json");
+        fs::write(&manifest, r#"{"scripts":{"build":"tool build"}}"#).unwrap();
+        let rules_dir = home.join("rules");
+        fs::create_dir(&rules_dir).unwrap();
+        let custom_rule = rules_dir.join("js-dist.toml");
+        let source = include_str!("../../../../rules/builtin/js-dist.toml")
+            .replace("requires_idle_days = 7", "requires_idle_days = 0");
+        // Test both the built-in sentinel and a custom rule that reads
+        // package.json without a separate parent_has condition.
+        let options = RecommendationOptions::new(&home);
+        let tree = scan(std::slice::from_ref(&home), ScanOptions::default()).unwrap();
+        for sentinel in [
+            r#"match.parent_has = ["package.json"]"#,
+            r#"match.parent_has = ["package.*"]"#,
+            "",
+        ] {
+            fs::write(
+                &custom_rule,
+                source.replace(r#"match.parent_has = ["package.json"]"#, sentinel),
+            )
+            .unwrap();
+            let rules = RuleSet::load_from(&rules_dir);
+            assert!(rules.issues().is_empty(), "{:?}", rules.issues());
+            let snapshot = recommendations(&tree, &rules, &options);
+            let item = &snapshot.items()[0];
+            assert_eq!(item.path, dist);
+            assert!(snapshot.revalidate(item.id, true, &rules).is_ok());
+
+            mark_placeholder(&manifest);
+            assert!(
+                explain_path(&dist, &rules, &options)
+                    .recommendation
+                    .is_none()
+            );
+            assert!(recommendations(&tree, &rules, &options).items().is_empty());
+            assert!(matches!(
+                snapshot.revalidate(item.id, true, &rules),
+                Err(RevalidationError::Changed(_))
+            ));
+            TEST_PLACEHOLDER.set(None);
+        }
+
+        let rules = RuleSet::load_from(&rules_dir);
+        mark_placeholder(&bundle);
+        let explanation = explain_path(&dist, &rules, &options);
+        assert_eq!(
+            explanation.recommendation.unwrap().state,
+            RecommendationState::Locked
+        );
+        assert!(
+            explanation
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("cloud placeholder"))
+        );
+
+        let git = home.join("project/.git");
+        fs::write(&git, "gitdir: /nonexistent").unwrap();
+        mark_placeholder(&git);
+        let item = explain_path(&dist, &rules, &options)
+            .recommendation
+            .unwrap();
+        assert_eq!(item.git, GitSafety::Unknown);
+        assert!(
+            item.reasons
+                .iter()
+                .any(|reason| reason.contains("Git metadata is a cloud placeholder"))
+        );
+
+        mark_placeholder(&custom_rule);
+        let rules = RuleSet::load_from(&rules_dir);
+        assert_eq!(rules.issues().len(), 1);
+        assert!(rules.issues()[0].message.contains("cloud placeholder"));
+    }
+
+    #[test]
+    fn materialization_policy_is_restored_and_survives_exec() {
+        const ON: i32 = 2;
+        const CHILD: &str = "HEFT_TEST_MATERIALIZATION_POLICY";
+        if let Ok(expected) = std::env::var(CHILD) {
+            // This subprocess observes the process policy after exec.
+            let actual = unsafe { getiopolicy_np(MATERIALIZE_DATALESS, PROCESS_SCOPE) };
+            assert_eq!(actual, expected.parse::<i32>().unwrap());
+            return;
+        }
+
+        let process_policy = unsafe { getiopolicy_np(MATERIALIZE_DATALESS, PROCESS_SCOPE) };
+        let original = unsafe { getiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE) };
+        assert_eq!(
+            unsafe { setiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE, ON) },
+            0
+        );
+        {
+            let _guard = MaterializationGuard::new().unwrap();
+            assert_eq!(
+                unsafe { getiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE) },
+                MATERIALIZE_OFF
+            );
+        }
+        assert_eq!(
+            unsafe { getiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE) },
+            ON
+        );
+        assert_eq!(
+            unsafe { setiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE, original) },
+            0
+        );
+
+        for expected in [ON, MATERIALIZE_OFF] {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "scan::darwin::tests::materialization_policy_is_restored_and_survives_exec",
+                ])
+                .env(CHILD, expected.to_string());
+            // Opt in inside each child so the test never edits the parent process policy.
+            unsafe {
+                command.pre_exec(|| {
+                    if setiopolicy_np(MATERIALIZE_DATALESS, PROCESS_SCOPE, ON) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+                if expected == MATERIALIZE_OFF {
+                    command.pre_exec(disable_child_materialization);
+                }
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            // An incorrect test filter must not silently pass.
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
+        assert_eq!(
+            unsafe { getiopolicy_np(MATERIALIZE_DATALESS, PROCESS_SCOPE) },
+            process_policy
+        );
     }
 }

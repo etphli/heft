@@ -39,21 +39,7 @@ struct HeftWindow: View {
                 .font(.callout)
                 .padding(.horizontal, 22).padding(.vertical, 9)
             }
-            if model.permissionRestricted || (model.snapshot?.unreadableCount ?? 0) > 0 {
-                HStack {
-                    Image(systemName: "lock.shield")
-                    if let count = model.snapshot?.unreadableCount, count > 0 {
-                        Text("\(count.formatted()) locations were unreadable. Scan totals omit their contents.")
-                    } else {
-                        Text("Full Disk Access lets Heft include locations protected by macOS.")
-                    }
-                    Spacer()
-                    Button("Open Full Disk Access", action: model.openPermissions)
-                }
-                .font(.callout)
-                .padding(.horizontal, 22).padding(.vertical, 9)
-                .background(HeftColor.panel)
-            }
+            scanCoverage
             if let error = model.error {
                 HStack(alignment: .firstTextBaseline) {
                     Image(systemName: "exclamationmark.circle").foregroundStyle(HeftColor.caution)
@@ -102,6 +88,37 @@ struct HeftWindow: View {
             let action = openWindow
             model.attachWindow { action(id: "heft") }
             await model.start()
+        }
+    }
+
+    @ViewBuilder
+    private var scanCoverage: some View {
+        let coverage = model.snapshot?.coverage
+        let accessDenied = coverage?.unreadablePrivacy ?? 0
+        let canOpenPermissions = model.permissionRestricted || accessDenied > 0
+        let omissions = [
+            (accessDenied, "access denied"),
+            (coverage?.ioErrors ?? 0, "I/O errors"),
+            (coverage?.mountsSkipped ?? 0, "mounts skipped"),
+            (coverage?.dataless ?? 0, "cloud placeholders")
+        ].compactMap { count, label in count > 0 ? "\(count.formatted()) \(label)" : nil }
+        if canOpenPermissions || !omissions.isEmpty {
+            HStack {
+                Image(systemName: canOpenPermissions ? "lock.shield" : "exclamationmark.circle")
+                if omissions.isEmpty {
+                    Text("Full Disk Access lets Heft include locations protected by macOS.")
+                } else {
+                    Text("Scan coverage").fontWeight(.semibold)
+                    Text(omissions.joined(separator: " · "))
+                }
+                Spacer()
+                if canOpenPermissions {
+                    Button("Open Full Disk Access", action: model.openPermissions)
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 22).padding(.vertical, 9)
+            .background(HeftColor.panel)
         }
     }
 }
@@ -191,13 +208,13 @@ struct HeftSettings: View {
                 Toggle("Launch at login", isOn: Binding(get: {
                     model.loginStatus == .enabled || model.loginStatus == .requiresApproval
                 }, set: model.setLaunchAtLogin))
-                .disabled(model.fixture)
+                .disabled(!model.supportsSystemIntegration)
                 if model.loginStatus == .requiresApproval {
                     Button("Approve in Login Items…", action: model.openLoginItems)
                 }
                 Toggle("Low-space notifications", isOn: Binding(get: { model.notificationEnabled },
                                                                  set: model.setNotifications))
-                    .disabled(model.fixture)
+                    .disabled(!model.supportsSystemIntegration)
                 if model.notificationEnabled {
                     Stepper("Warn below \(model.lowSpaceGB) GB", value: Binding(get: { model.lowSpaceGB }, set: {
                         model.setThreshold(gigabytes: $0, percent: model.lowSpacePercent)

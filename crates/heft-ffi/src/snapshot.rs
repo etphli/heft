@@ -1,21 +1,24 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use heft_core::layout::{self, HeightMetric};
 use heft_core::scan::{
-    NodeKind, NodeSort, NodeSummary as CoreNode, ScanOptions, ScanTree, rescan_start,
+    NodeKind, NodeSort, NodeStatus, NodeSummary as CoreNode, ScanOptions, ScanTree, rescan_start,
 };
 
 use crate::recommendations::Recommendations;
 use crate::scan::{RustScanControl, wait_for_scan};
-use crate::{BridgeError, LayoutBuffer, NodeSummary, Recommendation, RuleSummary};
+use crate::{
+    BridgeError, LayoutBuffer, NodeSummary, PathExplanation, Recommendation, RuleSummary,
+    ScanCoverage, ScanNodeStatus,
+};
 
 #[derive(uniffi::Object)]
 pub struct RustSnapshot {
     tree: Arc<ScanTree>,
-    unreadable_count: u64,
+    coverage: ScanCoverage,
     recommendations: Recommendations,
 }
 
@@ -31,7 +34,11 @@ impl RustSnapshot {
     }
 
     pub fn unreadable_count(&self) -> u64 {
-        self.unreadable_count
+        self.coverage.unreadable_privacy + self.coverage.io_errors
+    }
+
+    pub fn coverage(&self) -> ScanCoverage {
+        self.coverage.clone()
     }
 
     pub fn rule_errors(&self) -> Vec<String> {
@@ -44,6 +51,28 @@ impl RustSnapshot {
 
     pub fn recommendations(&self) -> Result<Vec<Recommendation>, BridgeError> {
         Ok(self.recommendations.items(&self.tree))
+    }
+
+    /// Keep the index and discard any recommendation results from the old options.
+    pub fn with_recommendation_options(
+        &self,
+        disabled_rules: Vec<String>,
+        ignored_paths: Vec<String>,
+        allow_generic_builds: bool,
+    ) -> Arc<RustSnapshot> {
+        self.with_recommendations(self.recommendations.with_options(
+            disabled_rules,
+            ignored_paths,
+            Some(allow_generic_builds),
+        ))
+    }
+
+    /// Prepare a new snapshot without publishing any results to this snapshot.
+    pub fn check_recommendations(
+        &self,
+        control: Arc<RustScanControl>,
+    ) -> Result<Arc<RustSnapshot>, BridgeError> {
+        Ok(self.with_recommendations(self.recommendations.checked(&self.tree, &control)?))
     }
 
     pub fn revalidate(&self, id: u64, extra_confirmed: bool) -> Result<(), BridgeError> {
@@ -151,6 +180,39 @@ impl RustSnapshot {
         Ok(self.summary(self.require_node(id)?))
     }
 
+    /// Return the scanned root and all parents through the requested node.
+    pub fn lineage(&self, id: u32) -> Result<Vec<NodeSummary>, BridgeError> {
+        Ok(self.node_lineage(self.require_node(id)?))
+    }
+
+    /// Restore a directory by display path, falling back to its nearest browsable ancestor.
+    pub fn directory_lineage(&self, path: String) -> Vec<NodeSummary> {
+        self.tree
+            .directory_at_or_above(Path::new(&path))
+            .and_then(|id| self.tree.node(id))
+            .map_or_else(Vec::new, |node| self.node_lineage(node))
+    }
+
+    /// Read current rule evidence without assessing the whole scan or changing any files.
+    pub fn explain_node(
+        &self,
+        id: u32,
+        disabled_rules: Vec<String>,
+        ignored_paths: Vec<String>,
+    ) -> Result<PathExplanation, BridgeError> {
+        let node = self.require_node(id)?;
+        if node.status != NodeStatus::Complete || node.is_dataless {
+            return Err(BridgeError::failure(
+                "This item is unavailable for inspection.",
+            ));
+        }
+        let path = self.tree.node_path(id).ok_or_else(|| missing_node(id))?;
+        Ok(self
+            .recommendations
+            .with_options(disabled_rules, ignored_paths, None)
+            .explain(&path))
+    }
+
     pub fn search_names(&self, query: String, limit: u32) -> Result<Vec<NodeSummary>, BridgeError> {
         Ok(self
             .tree
@@ -190,19 +252,44 @@ impl RustSnapshot {
 
 impl RustSnapshot {
     pub(crate) fn new(tree: ScanTree, recommendations: Recommendations) -> Self {
-        let unreadable_count = tree
-            .node_ids()
-            .filter(|&id| tree.node_status(id).is_some_and(|status| status.is_error()))
-            .count() as u64;
+        let mut coverage = ScanCoverage::default();
+        for id in tree.node_ids() {
+            match tree.node_status(id) {
+                Some(NodeStatus::UnreadablePrivacy) => coverage.unreadable_privacy += 1,
+                Some(NodeStatus::IoError) => coverage.io_errors += 1,
+                Some(NodeStatus::MountSkipped) => coverage.mounts_skipped += 1,
+                _ => {}
+            }
+            coverage.dataless += u64::from(tree.node_is_dataless(id));
+        }
         Self {
             tree: Arc::new(tree),
-            unreadable_count,
+            coverage,
             recommendations,
         }
     }
 
+    fn with_recommendations(&self, recommendations: Recommendations) -> Arc<Self> {
+        Arc::new(Self {
+            tree: self.tree.clone(),
+            coverage: self.coverage.clone(),
+            recommendations,
+        })
+    }
+
     fn require_node(&self, id: u32) -> Result<CoreNode, BridgeError> {
         self.tree.node(id).ok_or_else(|| missing_node(id))
+    }
+
+    fn node_lineage(&self, node: CoreNode) -> Vec<NodeSummary> {
+        let mut lineage = Vec::new();
+        let mut current = Some(node);
+        while let Some(node) = current {
+            current = node.parent.and_then(|parent| self.tree.node(parent));
+            lineage.push(self.summary(node));
+        }
+        lineage.reverse();
+        lineage
     }
 
     fn summary(&self, node: CoreNode) -> NodeSummary {
@@ -217,6 +304,13 @@ impl RustSnapshot {
             allocated_bytes: node.alloc_bytes,
             file_count: node.file_count,
             is_directory: node.kind == NodeKind::Directory,
+            status: match node.status {
+                NodeStatus::Complete => ScanNodeStatus::Complete,
+                NodeStatus::UnreadablePrivacy => ScanNodeStatus::UnreadablePrivacy,
+                NodeStatus::IoError => ScanNodeStatus::IoError,
+                NodeStatus::MountSkipped => ScanNodeStatus::MountSkipped,
+                NodeStatus::DuplicateDirectory => ScanNodeStatus::DuplicateDirectory,
+            },
             is_unreadable: node.status.is_error(),
             is_dataless: node.is_dataless,
         }

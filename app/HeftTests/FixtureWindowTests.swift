@@ -57,10 +57,11 @@ final class FixtureWindowTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
         let moved = try XCTUnwrap(model.entries.first { $0.state == .trashed })
         model.tab = .history
-        model.act(.restore, on: [moved])
+        model.act(.restore([moved], alongside: false))
         try await settle(model)
         XCTAssertEqual(try Data(contentsOf: original), before)
         XCTAssertNotNil(model.report?.freeSpaceDelta)
+        XCTAssertGreaterThan(model.report?.restoredBytes ?? 0, 0)
         try capture(content, to: outputFolder.appendingPathComponent("fixture-undo.png"))
 
         model.scan()
@@ -74,7 +75,8 @@ final class FixtureWindowTests: XCTestCase {
         try await settle(model)
         let again = try XCTUnwrap(model.entries.first { $0.state == .trashed })
         model.tab = .history
-        model.act(.empty, on: [again])
+        let reviewed = await model.previewEmpty([again])
+        model.act(.empty(try XCTUnwrap(reviewed)))
         try await settle(model)
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(again.trashPath)))
         XCTAssertNotNil(model.report?.freeSpaceDelta)

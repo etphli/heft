@@ -34,7 +34,7 @@ struct HistoryView: View {
                 }
                 Section("Folder growth since the previous scan") {
                     if model.history.growth.isEmpty {
-                        Text("Growth appears after two scans of the same folders.")
+                        Text(model.history.hasComparableScans ? "No measured growth in folders sampled twice." : "Growth appears after two scans of the same folders.")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(model.history.growth.prefix(10)) { folder in
@@ -42,6 +42,19 @@ struct HistoryView: View {
                             Text(reviewPath(folder.path)).lineLimit(1).truncationMode(.middle).help(folder.path)
                             Spacer()
                             Text("+\(sizeLabel(folder.added))").monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if !model.history.newlySampled.isEmpty {
+                    Section("New to the largest 100 folders") {
+                        Text("Sizes are current. These folders had no measurement in the previous sample.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        ForEach(model.history.newlySampled.prefix(10), id: \.path) { folder in
+                            HStack {
+                                Text(model.listPath(folder.path)).lineLimit(1).truncationMode(.middle).help(folder.path)
+                                Spacer()
+                                Text(sizeLabel(folder.allocatedBytes)).monospacedDigit()
+                            }
                         }
                     }
                 }
@@ -68,7 +81,7 @@ struct HistoryView: View {
         .sheet(item: $confirmation) { request in
             EmptyTrashSheet(request: request) {
                 confirmation = nil
-                model.act(.empty, on: request.items)
+                model.act(.empty(request))
             }
         }
     }
@@ -114,10 +127,12 @@ struct HistoryView: View {
                 }
                 Spacer()
                 if !available.isEmpty {
-                    Button("Undo") { model.act(.restore, on: available) }
+                    Button("Undo") { model.act(.restore(available, alongside: false)) }
                     Menu {
-                        Button("Restore Alongside") { model.act(.restoreAlongside, on: available) }
-                        Button("Empty Trash…", role: .destructive) { confirmation = .init(items: available) }
+                        Button("Restore Alongside") { model.act(.restore(available, alongside: true)) }
+                        Button("Empty Trash…", role: .destructive) {
+                            Task { confirmation = await model.previewEmpty(available) }
+                        }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
                     }
@@ -148,11 +163,6 @@ struct HistoryView: View {
     }
 }
 
-struct EmptyTrashPreview: Identifiable {
-    let id = UUID()
-    let items: [LedgerItem]
-}
-
 struct EmptyTrashSheet: View {
     let request: EmptyTrashPreview
     let onConfirm: () -> Void
@@ -166,15 +176,13 @@ struct EmptyTrashSheet: View {
             List(request.items) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(reviewPath(item.originalPath)).textSelection(.enabled)
-                    if let path = item.trashPath {
-                        Text(reviewPath(path)).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text("\(sizeLabel(item.allocatedBytes)) allocated").foregroundStyle(.secondary)
+                    Text(reviewPath(item.trashPath)).font(.caption).foregroundStyle(.secondary)
+                    Text("\(sizeLabel(item.snapshot.allocatedBytes)) allocated").foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 5)
             }
             HStack {
-                Text("\(sizeLabel(totalBytes(request.items.map(\.allocatedBytes)))) allocated")
+                Text("\(sizeLabel(totalBytes(request.items.map(\.snapshot.allocatedBytes)))) allocated")
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

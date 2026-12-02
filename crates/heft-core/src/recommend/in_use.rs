@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use super::{InUse, process};
+use super::{CancelCheck, InUse, process};
 
 const PROJECT_COMMANDS: &str = "/^(cargo|ninja|node|bun|deno|rustc|python|java|gradle|xcode|code|cursor|zed|swift|clang|make)/i";
 
@@ -13,6 +13,7 @@ pub(super) fn inspect(
     path: &Path,
     directory: bool,
     project: Option<&Path>,
+    cancel: CancelCheck<'_>,
 ) -> (InUse, Vec<String>) {
     let mut command = lsof();
     command.arg("-Fpc0");
@@ -21,12 +22,12 @@ pub(super) fn inspect(
     } else {
         command.arg("--").arg(path);
     }
-    let mut processes = match names(&mut command) {
+    let mut processes = match names(&mut command, cancel) {
         Ok(processes) => processes,
         Err(reason) => return unknown(reason),
     };
     if let Some(project) = project.filter(|project| *project != path && processes.is_empty()) {
-        let candidates = match project_names(project) {
+        let candidates = match project_names(project, cancel) {
             Ok(processes) => processes,
             Err(reason) => return unknown(reason),
         };
@@ -51,8 +52,9 @@ fn lsof() -> Command {
     command
 }
 
-fn names(command: &mut Command) -> Result<BTreeSet<String>, String> {
-    let result = process::run(command, Duration::from_secs(6)).map_err(|err| err.to_string())?;
+fn names(command: &mut Command, cancel: CancelCheck<'_>) -> Result<BTreeSet<String>, String> {
+    let result =
+        process::run(command, Duration::from_secs(6), cancel).map_err(|err| err.to_string())?;
     let names: BTreeSet<String> = result
         .stdout
         .split(|byte| *byte == 0)
@@ -71,11 +73,11 @@ fn names(command: &mut Command) -> Result<BTreeSet<String>, String> {
     Ok(names)
 }
 
-fn project_names(project: &Path) -> Result<BTreeSet<String>, String> {
+fn project_names(project: &Path, cancel: CancelCheck<'_>) -> Result<BTreeSet<String>, String> {
     let mut command = lsof();
     command.args(["-Fpcn0", "-c", PROJECT_COMMANDS]);
-    let result =
-        process::run(&mut command, Duration::from_secs(6)).map_err(|err| err.to_string())?;
+    let result = process::run(&mut command, Duration::from_secs(6), cancel)
+        .map_err(|err| err.to_string())?;
     lsof_status(&result)?;
     let mut names = BTreeSet::new();
     let mut process = None;

@@ -1,8 +1,6 @@
 use std::collections::HashSet;
-use std::ffi::CString;
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Read};
-use std::mem::MaybeUninit;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -11,8 +9,9 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 
 use crate::rules::{Category, Rule, RuleSet, open_regular};
+use crate::scan::darwin::is_dataless;
 
-use super::{FileIdentity, RecommendationOptions};
+use super::{CancelCheck, FileIdentity, NEVER_CANCEL, RecommendationOptions};
 
 const SYSTEM_PATHS: &[&str] = &[
     "/System",
@@ -41,7 +40,6 @@ const HOME_PATHS: &[&str] = &[
     ".orbstack",
 ];
 const PERSONAL: &[&str] = &["Documents", "Desktop", "Pictures", "Music", "Movies"];
-const DATALESS: u32 = 0x4000_0000;
 
 pub(super) struct Protection {
     home: PathBuf,
@@ -214,6 +212,9 @@ pub(super) fn checked_metadata(path: &Path) -> io::Result<Metadata> {
         .custom_flags(libc::O_EVTONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW_ANY)
         .open(path)?;
     let metadata = handle.metadata()?;
+    if is_dataless(&metadata) {
+        return Err(io::Error::other("The path is a cloud placeholder."));
+    }
     if !metadata.is_dir() && !metadata.is_file() {
         return Err(io::Error::other("Expected an ordinary file or directory."));
     }
@@ -227,13 +228,19 @@ pub(super) struct Artifact {
     pub activity: i64,
 }
 
-pub(super) fn artifact(path: &Path, metadata: &Metadata) -> io::Result<Artifact> {
+pub(super) fn artifact(
+    path: &Path,
+    metadata: &Metadata,
+    cancel: CancelCheck<'_>,
+) -> io::Result<Artifact> {
+    cancel.check()?;
     if path.parent().is_some_and(|parent| {
         fs::symlink_metadata(parent).is_ok_and(|meta| meta.dev() != metadata.dev())
     }) {
         return Err(io::Error::other("The candidate is a volume mount point."));
     }
     let mut walk = ArtifactWalk {
+        cancel,
         hash: Sha256::new(),
         device: metadata.dev(),
         bytes: 0,
@@ -253,7 +260,8 @@ pub(super) fn artifact(path: &Path, metadata: &Metadata) -> io::Result<Artifact>
     })
 }
 
-struct ArtifactWalk {
+struct ArtifactWalk<'a> {
+    cancel: CancelCheck<'a>,
     hash: Sha256,
     device: u64,
     bytes: u64,
@@ -262,8 +270,9 @@ struct ArtifactWalk {
     deadline: Instant,
 }
 
-impl ArtifactWalk {
+impl ArtifactWalk<'_> {
     fn visit(&mut self, path: &Path, meta: &Metadata) -> io::Result<()> {
+        self.cancel.check()?;
         if Instant::now() >= self.deadline {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -274,6 +283,12 @@ impl ArtifactWalk {
             return Err(io::Error::other(
                 "The candidate contains a volume mount point.",
             ));
+        }
+        if is_dataless(meta) {
+            return Err(io::Error::other(format!(
+                "The candidate contains a cloud placeholder at {}.",
+                path.display()
+            )));
         }
         if !meta.is_file() && !meta.is_dir() && !meta.is_symlink() {
             return Err(io::Error::other(
@@ -290,9 +305,14 @@ impl ArtifactWalk {
             self.bytes = self.bytes.saturating_add(meta.blocks().saturating_mul(512));
         }
         if meta.is_dir() {
-            let mut children = fs::read_dir(path)?.collect::<Result<Vec<_>, _>>()?;
+            let mut children = Vec::new();
+            for entry in fs::read_dir(path)? {
+                self.cancel.check()?;
+                children.push(entry?);
+            }
             children.sort_unstable_by_key(|entry| entry.file_name());
             for child in children {
+                self.cancel.check()?;
                 let child_path = child.path();
                 let name = child.file_name();
                 if protected_component(name.as_bytes()) {
@@ -336,13 +356,16 @@ pub(super) fn project_activity(
     candidate: &Path,
     rules: &RuleSet,
     home: &Path,
+    cancel: CancelCheck<'_>,
 ) -> io::Result<i64> {
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut pending = vec![(root.to_owned(), 0)];
     let mut newest = i64::MIN;
     let root_device = checked_metadata(root)?.dev();
     while let Some((directory, depth)) = pending.pop() {
+        cancel.check()?;
         for child in fs::read_dir(directory)? {
+            cancel.check()?;
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -366,6 +389,12 @@ pub(super) fn project_activity(
                     .enabled()
                     .any(|rule| rule.matches(&path, &metadata, home, false).is_some())
             {
+                if is_dataless(&metadata) {
+                    return Err(io::Error::other(format!(
+                        "The project contains a cloud placeholder directory at {}.",
+                        path.display()
+                    )));
+                }
                 pending.push((path, depth + 1));
             }
         }
@@ -395,7 +424,10 @@ pub(super) fn download_peers(candidate: &Path, downloads: &Path) -> io::Result<V
             let entry = entry?;
             let path = entry.path();
             let child = fs::symlink_metadata(&path)?;
-            if child.dev() != meta.dev() || protected_component(entry.file_name().as_bytes()) {
+            if child.dev() != meta.dev()
+                || is_dataless(&child)
+                || protected_component(entry.file_name().as_bytes())
+            {
                 continue;
             }
             if child.is_dir() {
@@ -439,14 +471,18 @@ pub(super) fn duplicate(
     {
         return None;
     }
-    let original = installer_digest(original).ok().flatten()?;
-    let candidate = installer_digest(candidate).ok().flatten()?;
+    let original = installer_digest(original, NEVER_CANCEL).ok().flatten()?;
+    let candidate = installer_digest(candidate, NEVER_CANCEL).ok().flatten()?;
     (original.digest == candidate.digest).then(|| Duplicate::new(&original, &candidate))
 }
 
-pub(super) fn installer_digest(path: &Path) -> io::Result<Option<InstallerDigest>> {
+pub(super) fn installer_digest(
+    path: &Path,
+    cancel: CancelCheck<'_>,
+) -> io::Result<Option<InstallerDigest>> {
+    cancel.check()?;
     let metadata = checked_metadata(path)?;
-    if !metadata.is_file() || metadata.len() == 0 || dataless(path)? {
+    if !metadata.is_file() || metadata.len() == 0 {
         return Ok(None);
     }
     let mut file = open_regular(path)?;
@@ -457,6 +493,7 @@ pub(super) fn installer_digest(path: &Path) -> io::Result<Option<InstallerDigest
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     loop {
+        cancel.check()?;
         if Instant::now() >= deadline {
             return Ok(None);
         }
@@ -474,14 +511,4 @@ pub(super) fn installer_digest(path: &Path) -> io::Result<Option<InstallerDigest
         digest: hash.finalize().into(),
         identity: FileIdentity::from(&metadata),
     }))
-}
-
-fn dataless(path: &Path) -> io::Result<bool> {
-    let path = CString::new(path.as_os_str().as_bytes())?;
-    let mut stat = MaybeUninit::<libc::stat>::uninit();
-    // lstat initializes the structure on success and does not open the file.
-    if unsafe { libc::lstat(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(unsafe { stat.assume_init() }.st_flags & DATALESS != 0)
 }

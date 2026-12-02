@@ -14,6 +14,11 @@ struct SelectedRecommendations: Identifiable {
 
 @MainActor @Observable
 final class HeftModel {
+    typealias RecommendationCheck = (snapshot: HeftSnapshot, items: [Recommendation], rules: [RuleSummary],
+                                     matchedRules: [String: String])
+    typealias CheckRecommendations = @Sendable (HeftSnapshot, HeftScanControl) async throws -> RecommendationCheck
+    private typealias Index = @Sendable (HeftScanControl, @escaping @Sendable (ScanProgress) -> Void) async throws -> HeftSnapshot
+
     enum Tab: String, CaseIterable {
         case map = "Map", cleanup = "Cleanup", rules = "Rules", history = "History"
 
@@ -31,7 +36,9 @@ final class HeftModel {
     let fixture: Bool
     let defaultRoots: [String]
     private let defaults: UserDefaults?
+    private let checkRecommendations: CheckRecommendations
     private var hasStarted = false
+    private var pendingResumeScan = false
     @ObservationIgnored private var watcher: DirectoryWatcher?
     @ObservationIgnored private var watchedRoots: [String] = []
     @ObservationIgnored private var dirtyPaths = Set<String>()
@@ -48,6 +55,7 @@ final class HeftModel {
     var roots: [String]
     private(set) var disabledRules: [String]
     private(set) var ignoredPaths: [String]
+    private(set) var allowGenericBuilds = false
     private(set) var volume: VolumeReading?
     private(set) var snapshot: HeftSnapshot?
     private(set) var recommendations: [Recommendation] = []
@@ -77,7 +85,21 @@ final class HeftModel {
     var report: CleanupReport?
     var preview: SelectedRecommendations?
 
-    init() {
+    nonisolated static func assessRecommendations(
+        _ indexed: HeftSnapshot, _ control: HeftScanControl
+    ) async throws -> RecommendationCheck {
+        try await Task.detached {
+            let snapshot = try indexed.checkRecommendations(control: control)
+            let items = try snapshot.recommendations()
+            let matches = Dictionary(items.map { ($0.path, $0.ruleID) }, uniquingKeysWith: { first, _ in first })
+            return (snapshot, items, try snapshot.rules(), matches)
+        }.value
+    }
+
+    init(checkRecommendations: @escaping CheckRecommendations = { indexed, control in
+        try await HeftModel.assessRecommendations(indexed, control)
+    }) {
+        self.checkRecommendations = checkRecommendations
         #if HEFT_FIXTURE
         fixture = true
         defaults = nil
@@ -108,6 +130,7 @@ final class HeftModel {
         roots = preferences.stringArray(forKey: "scanRoots") ?? paths
         disabledRules = preferences.stringArray(forKey: "disabledRules") ?? []
         ignoredPaths = preferences.stringArray(forKey: "ignoredPaths") ?? []
+        allowGenericBuilds = preferences.bool(forKey: "allowGenericBuilds")
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         worker = HeftWorker(dataDirectory: appSupport.appendingPathComponent("Heft"),
                             volumePath: "/System/Volumes/Data")
@@ -117,8 +140,14 @@ final class HeftModel {
         lowSpacePercent = min(30, max(0, preferences.object(forKey: "lowSpacePercent") as? Int ?? 8))
         if let saved = preferences.data(forKey: "lowSpaceGate"),
            let gate = try? JSONDecoder().decode(LowSpaceGate.self, from: saved) { lowSpaceGate = gate }
-        notificationService = LowSpaceNotifications { [weak self] path in self?.showCleanup(path) }
+        if supportsSystemIntegration {
+            notificationService = LowSpaceNotifications { [weak self] path in self?.showCleanup(path) }
+        }
         #endif
+    }
+
+    var supportsSystemIntegration: Bool {
+        !fixture && Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
     var scanning: Bool { control != nil }
@@ -141,8 +170,10 @@ final class HeftModel {
         guard !hasStarted else { return }
         hasStarted = true
         if !fixture {
-            loginStatus = SMAppService.mainApp.status
+            if supportsSystemIntegration { loginStatus = SMAppService.mainApp.status }
+            pendingResumeScan = refreshEnabled && defaults?.stringArray(forKey: "lastIndexedRoots") == roots.sorted()
         }
+        resumeIndexIfNeeded()
         await sampleVolume()
         await refreshEntries()
         if fixture, !roots.isEmpty { scan() }
@@ -151,10 +182,17 @@ final class HeftModel {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(4)) }
                 catch { return }
+                self?.resumeIndexIfNeeded()
                 await self?.sampleVolume()
                 self?.refreshDirtyPaths()
             }
         }
+    }
+
+    private func resumeIndexIfNeeded() {
+        guard pendingResumeScan, refreshEnabled, BackgroundPower.canRefresh, !scanning, !changingFiles else { return }
+        pendingResumeScan = false
+        scan()
     }
 
     func refreshVolume(record: Bool) async {
@@ -164,77 +202,111 @@ final class HeftModel {
 
     func scan() {
         guard !scanning, !changingFiles, !roots.isEmpty else { return }
+        pendingResumeScan = false
         let roots = roots
         let disabled = disabledRules
         let ignored = ignoredPaths
         let worker = worker
-        startScan(background: false) { control, progress in
+        startScan { control, progress in
             try await worker.scan(roots: roots, disabledRules: disabled, ignoredPaths: ignored,
                                   control: control, progress: progress)
         }
     }
 
-    private func startScan(
-        background: Bool,
-        index: @escaping @Sendable (HeftScanControl, @escaping @Sendable (ScanProgress) -> Void) async throws -> HeftSnapshot
-    ) {
+    private func startScan(refreshPaths: [String] = [], index: Index? = nil) {
         let active = HeftScanControl()
         control = active
-        refreshingChanges = background
+        refreshingChanges = !refreshPaths.isEmpty
         invalidateRecommendations()
         progress = nil
         error = nil
         let relay = ProgressRelay { [weak self] update in
             Task { @MainActor in
-                guard let self, self.control === active, !self.checkingRecommendations else { return }
+                guard let self, self.control === active, !self.checkingRecommendations, !self.cancelRequested else { return }
                 self.progress = update
             }
         }
-        Task(priority: background ? .utility : .userInitiated) {
+        Task(priority: refreshPaths.isEmpty ? .userInitiated : .utility) {
+            var indexedChanges = false
             defer {
-                control = nil
-                progress = nil
-                checkingRecommendations = false
-                refreshingChanges = false
-                cancelRequested = false
+                if control === active {
+                    if !indexedChanges, refreshEnabled { dirtyPaths.formUnion(refreshPaths) }
+                    finishScan()
+                }
             }
             do {
-                let indexed = try await index(active) { relay.deliver($0) }
-                guard !cancelRequested else { return }
-                snapshot = indexed
-                mayRefreshSnapshot = true
-                updateWatcher(for: indexed.roots.map(\.path))
-                scannedAt = .now
+                let indexed: HeftSnapshot
+                if let index {
+                    let scanned = try await index(active) { relay.deliver($0) }
+                    guard control === active, !cancelRequested else { return }
+                    indexed = configured(scanned)
+                    indexedChanges = true
+                    snapshot = indexed
+                    mayRefreshSnapshot = true
+                    defaults?.set(roots.sorted(), forKey: "lastIndexedRoots")
+                    updateWatcher(for: indexed.roots.map(\.path))
+                    let now = Date.now
+                    scannedAt = now
+                    recordHistory(for: indexed, indexedAt: now)
+                } else {
+                    guard let snapshot else { return }
+                    indexed = snapshot
+                }
                 progress = nil
                 checkingRecommendations = true
-                async let historySaved: Void = worker.recordScan(indexed)
-                let indexedItems = try await Task.detached {
-                    try (indexed.recommendations(), indexed.rules())
-                }.value
-                guard !cancelRequested else { return }
-                recommendations = indexedItems.0
-                matchedRules = Dictionary(recommendations.map { ($0.path, $0.ruleID) }, uniquingKeysWith: { first, _ in first })
+                let checked = try await checkRecommendations(indexed, active)
+                guard control === active else { return }
+                snapshot = checked.snapshot
+                recommendations = checked.items
+                matchedRules = checked.matchedRules
                 recommendationRevision &+= 1
-                rules = indexedItems.1
+                rules = checked.rules
                 if let path = requestedCleanupPath {
                     highlightedPath = recommendations.contains(where: { $0.path == path }) ? path : nil
                     requestedCleanupPath = nil
                 }
-                try await historySaved
-                await refreshHistory()
+                finishScan()
+                if pendingRefresh == nil { refreshDirtyPaths() }
             } catch is CancellationError {
-                // The previous map can stay visible. Its recommendations were invalidated at scan start.
             } catch {
+                guard control === active else { return }
                 self.error = error.localizedDescription
-                if background { updateWatcher(for: []) }
             }
         }
+    }
+
+    private func recordHistory(for indexed: HeftSnapshot, indexedAt: Date) {
+        Task(priority: .utility) {
+            do {
+                try await worker.recordScan(indexed)
+                let updated = try await worker.history(roots: indexed.roots.map(\.path))
+                if scannedAt == indexedAt { history = updated }
+            } catch {
+                if scannedAt == indexedAt { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func finishScan() {
+        control = nil
+        progress = nil
+        checkingRecommendations = false
+        refreshingChanges = false
+        cancelRequested = false
     }
 
     func cancelScan() {
         guard let control else { return }
         cancelRequested = true
         control.cancel()
+        if checkingRecommendations { finishScan() }
+    }
+
+    func setRecommendationSelected(_ id: UInt64, selected: Bool) {
+        guard !scanning, !changingFiles,
+              recommendations.contains(where: { $0.id == id && $0.state != .locked }) else { return }
+        if selected { self.selected.insert(id) }
+        else { self.selected.remove(id) }
     }
 
     func presentPreview() {
@@ -261,14 +333,27 @@ final class HeftModel {
         }
     }
 
-    func act(_ action: TrashAction, on items: [LedgerItem]) {
-        guard !scanning, !changingFiles, !items.isEmpty else { return }
+    func previewEmpty(_ items: [LedgerItem]) async -> EmptyTrashPreview? {
+        guard !scanning, !changingFiles, !items.isEmpty else { return nil }
+        changingFiles = true
+        defer { changingFiles = false }
+        do {
+            return try await worker.previewEmpty(items.map(\.id))
+        } catch {
+            self.error = error.localizedDescription
+            await refreshEntries()
+            return nil
+        }
+    }
+
+    func act(_ action: TrashAction) {
+        guard !scanning, !changingFiles else { return }
         changingFiles = true
         invalidateRecommendations()
         Task {
             defer { changingFiles = false }
             do {
-                report = try await worker.actOnTrash(items, action: action)
+                report = try await worker.actOnTrash(action)
                 await refreshEntries()
                 await refreshVolume(record: true)
                 await refreshHistory()
@@ -294,28 +379,33 @@ final class HeftModel {
     }
 
     func setRule(_ id: String, enabled: Bool) {
-        guard !scanning, !changingFiles else { return }
+        guard !scanning, !changingFiles, enabled == disabledRules.contains(id) else { return }
         disabledRules.removeAll { $0 == id }
         if !enabled { disabledRules.append(id) }
         defaults?.set(disabledRules, forKey: "disabledRules")
-        invalidateRecommendations()
-        mayRefreshSnapshot = false
-        updateWatcher(for: [])
+        if snapshot != nil { startScan() }
     }
 
     func setIgnore(_ path: String, ignored: Bool) {
-        guard !scanning, !changingFiles else { return }
+        guard !scanning, !changingFiles, ignored != ignoredPaths.contains(path) else { return }
         ignoredPaths.removeAll { $0 == path }
         if ignored { ignoredPaths.append(path) }
         defaults?.set(ignoredPaths, forKey: "ignoredPaths")
-        invalidateRecommendations()
-        mayRefreshSnapshot = false
-        updateWatcher(for: [])
+        if snapshot != nil { startScan() }
+    }
+
+    func setAllowGenericBuilds(_ allowed: Bool) {
+        guard !scanning, !changingFiles, allowed != allowGenericBuilds else { return }
+        allowGenericBuilds = allowed
+        defaults?.set(allowed, forKey: "allowGenericBuilds")
+        if snapshot != nil { startScan() }
     }
 
     func setRoots(_ paths: [String]) {
         guard !fixture, !scanning, !changingFiles else { return }
         roots = paths
+        pendingResumeScan = false
+        defaults?.removeObject(forKey: "lastIndexedRoots")
         defaults?.set(paths, forKey: "scanRoots")
         snapshot = nil
         rules = []
@@ -355,11 +445,22 @@ final class HeftModel {
     }
 
     private func invalidateRecommendations() {
+        if let snapshot { self.snapshot = configured(snapshot) }
         selected = []
         highlightedPath = nil
         recommendations = []
         matchedRules = [:]
+        recommendationRevision &+= 1
+        rules = rules.map {
+            RuleSummary(id: $0.id, name: $0.name, category: $0.category, confidence: $0.confidence,
+                        matchCount: 0, allocatedBytes: 0)
+        }
         preview = nil
+    }
+
+    private func configured(_ snapshot: HeftSnapshot) -> HeftSnapshot {
+        snapshot.withRecommendationOptions(disabledRules: disabledRules, ignoredPaths: ignoredPaths,
+                                           allowGenericBuilds: allowGenericBuilds)
     }
 
     func attachWindow(_ open: @escaping () -> Void) { openWindow = open }
@@ -410,7 +511,7 @@ final class HeftModel {
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
-        guard !fixture else { return }
+        guard supportsSystemIntegration else { return }
         Task {
             do {
                 if enabled { try SMAppService.mainApp.register() }
@@ -435,7 +536,7 @@ final class HeftModel {
     }
 
     private func evaluateLowSpace(_ volume: VolumeReading) async {
-        guard notificationEnabled, !postingNotification, let notificationService else { return }
+        guard notificationEnabled, !postingNotification, !scanning, let notificationService else { return }
         let now = Date.now
         if lowSpaceGate.permits(volume, gigabytes: lowSpaceGB, percent: lowSpacePercent, now: now) {
             let path = recommendations.first { $0.state != .locked }?.path
@@ -458,6 +559,7 @@ final class HeftModel {
         watchedRoots = []
         dirtyPaths = []
         pendingRefresh?.cancel()
+        pendingRefresh = nil
         guard !roots.isEmpty else { return }
         do {
             watcher = try DirectoryWatcher(roots: roots) { [weak self] paths in
@@ -470,14 +572,15 @@ final class HeftModel {
     }
 
     private func queueChangedPaths(_ changed: [String]) {
-        let dataPath = worker.dataDirectory.path
+        // Fixture data and the indexed workspace share a disposable parent directory.
+        let dataPath = fixture ? nil : worker.dataDirectory.path
         let dataPrefix = "/System/Volumes/Data"
         for path in changed {
             let path = path == dataPrefix ? "/" : path.hasPrefix(dataPrefix + "/")
                 ? String(path.dropFirst(dataPrefix.count))
                 : path
-            guard watchedRoots.contains(where: { SafePath.within(path, $0) }),
-                  !SafePath.within(path, dataPath) else { continue }
+            guard watchedRoots.contains(where: { SafePath.within(path, $0) }) else { continue }
+            if let dataPath, SafePath.within(path, dataPath) { continue }
             dirtyPaths.insert(path)
             if dirtyPaths.count > 256 {
                 dirtyPaths = Set(watchedRoots)
@@ -489,6 +592,8 @@ final class HeftModel {
         pendingRefresh = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .seconds(2)) }
             catch { return }
+            guard !Task.isCancelled else { return }
+            self?.pendingRefresh = nil
             self?.refreshDirtyPaths()
         }
     }
@@ -499,7 +604,7 @@ final class HeftModel {
         let paths = dirtyPaths.sorted()
         dirtyPaths = []
         let worker = worker
-        startScan(background: true) { control, _ in
+        startScan(refreshPaths: paths) { control, _ in
             try await worker.rescan(snapshot, paths: paths, control: control)
         }
     }

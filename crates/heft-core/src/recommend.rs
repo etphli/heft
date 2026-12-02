@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, Metadata};
+use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,9 +18,27 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::rules::{Category, Confidence, GitScope, RebuildCost, Rule, RuleSet};
+use crate::scan::darwin::MaterializationGuard;
 use crate::scan::{NodeKind, NodeStatus, ScanTree};
 
 use filesystem::{Duplicate, Protection, checked_metadata, metadata_fingerprint};
+
+#[derive(Clone, Copy)]
+struct CancelCheck<'a>(&'a dyn Fn() -> bool);
+
+const NEVER_CANCEL: CancelCheck<'static> = CancelCheck(&|| false);
+
+impl CancelCheck<'_> {
+    fn check(self) -> io::Result<()> {
+        if (self.0)() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Recommendation check cancelled.",
+            ));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,8 +139,12 @@ pub struct RecommendationOptions {
 impl RecommendationOptions {
     pub fn new(home: impl Into<PathBuf>) -> Self {
         let home = home.into();
+        let home = match MaterializationGuard::new() {
+            Ok(_guard) => fs::canonicalize(&home).unwrap_or(home),
+            Err(_) => home,
+        };
         Self {
-            home: fs::canonicalize(&home).unwrap_or(home),
+            home,
             ignored_paths: Vec::new(),
             allow_generic_builds: false,
             min_allocated_bytes: 0,
@@ -180,6 +203,14 @@ pub struct ValidatedCandidate {
 }
 
 impl RecommendationSnapshot {
+    fn empty(options: &RecommendationOptions) -> Self {
+        Self {
+            options: options.clone(),
+            items: Vec::new(),
+            signatures: HashMap::new(),
+        }
+    }
+
     pub fn items(&self) -> &[Recommendation] {
         &self.items
     }
@@ -205,7 +236,15 @@ impl RecommendationSnapshot {
             _ => {}
         }
         let original_signature = self.signatures.get(&id).ok_or(RevalidationError::Locked)?;
+        let _guard = MaterializationGuard::new()
+            .map_err(|error| changed(format!("Could not disable cloud downloads. {error}")))?;
         let protection = Protection::new(&self.options);
+        let context = AssessmentContext {
+            rules,
+            protection: &protection,
+            options: &self.options,
+            cancel: NEVER_CANCEL,
+        };
         let duplicate = original_signature.duplicate.as_ref();
         if let Some(expected) = duplicate {
             if filesystem::duplicate(&original.path, &expected.path, &protection).as_ref()
@@ -215,15 +254,8 @@ impl RecommendationSnapshot {
             }
         }
         let mut git = git::Inspector::default();
-        let assessment = assess(
-            &original.path,
-            rules,
-            &protection,
-            &self.options,
-            &mut git,
-            duplicate,
-            None,
-        );
+        let assessment = assess(&original.path, &context, &mut git, duplicate, None)
+            .map_err(|error| changed(error.to_string()))?;
         let (current, signature) = assessment
             .candidate
             .ok_or_else(|| changed(assessment.reasons.join(" ")))?;
@@ -263,7 +295,7 @@ impl RecommendationSnapshot {
         // after they finish to catch changes during that interval.
         let metadata =
             checked_metadata(&original.path).map_err(|error| changed(error.to_string()))?;
-        let final_artifact = filesystem::artifact(&original.path, &metadata)
+        let final_artifact = filesystem::artifact(&original.path, &metadata, NEVER_CANCEL)
             .map_err(|error| changed(error.to_string()))?;
         if final_artifact != original_signature.artifact {
             return Err(changed(
@@ -288,34 +320,46 @@ pub fn recommendations(
     rules: &RuleSet,
     options: &RecommendationOptions,
 ) -> RecommendationSnapshot {
+    recommendations_cancellable(tree, rules, options, NEVER_CANCEL.0)
+        .expect("the non-cancellable recommendation check cannot be interrupted")
+}
+
+/// Compute recommendations, discarding all results if the caller cancels.
+pub fn recommendations_cancellable(
+    tree: &ScanTree,
+    rules: &RuleSet,
+    options: &RecommendationOptions,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<RecommendationSnapshot> {
+    let cancel = CancelCheck(cancelled);
+    cancel.check()?;
+    let mut result = RecommendationSnapshot::empty(options);
+    let Ok(_guard) = MaterializationGuard::new() else {
+        return Ok(result);
+    };
     let protection = Protection::new(options);
-    let candidates = candidates(tree, rules, options);
+    let context = AssessmentContext {
+        rules,
+        protection: &protection,
+        options,
+        cancel,
+    };
+    let candidates = candidates(tree, rules, options, cancel)?;
     let duplicates = duplicates(
         candidates.iter().map(|candidate| candidate.path.as_path()),
         rules,
         &protection,
-    );
+        cancel,
+    )?;
     let mut git = git::Inspector::default();
     let mut paths_seen = HashSet::new();
-    let mut result = RecommendationSnapshot {
-        options: options.clone(),
-        items: Vec::new(),
-        signatures: HashMap::new(),
-    };
     for scan in candidates {
+        cancel.check()?;
         if !paths_seen.insert(scan.path.clone()) {
             continue;
         }
         let duplicate = duplicates.get(&scan.path);
-        let assessment = assess(
-            &scan.path,
-            rules,
-            &protection,
-            options,
-            &mut git,
-            duplicate,
-            Some(&scan),
-        );
+        let assessment = assess(&scan.path, &context, &mut git, duplicate, Some(&scan))?;
         if let Some((mut item, signature)) = assessment.candidate {
             static NEXT_ID: AtomicU64 = AtomicU64::new(1);
             item.id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
@@ -339,12 +383,30 @@ pub fn recommendations(
         };
         order.then(a.path.cmp(&b.path))
     });
-    result
+    cancel.check()?;
+    Ok(result)
 }
 
 pub fn explain_path(path: &Path, rules: &RuleSet, options: &RecommendationOptions) -> Explanation {
     let path = filesystem::absolute_path(path).unwrap_or_else(|_| path.to_owned());
+    let _guard = match MaterializationGuard::new() {
+        Ok(guard) => guard,
+        Err(error) => {
+            return Explanation {
+                path,
+                matched_rule_id: None,
+                reasons: vec![format!("Could not disable cloud downloads. {error}")],
+                recommendation: None,
+            };
+        }
+    };
     let protection = Protection::new(options);
+    let context = AssessmentContext {
+        rules,
+        protection: &protection,
+        options,
+        cancel: NEVER_CANCEL,
+    };
     let mut git = git::Inspector::default();
     let duplicate = if protection.in_downloads(&path)
         && path.file_name().is_some_and(|name| {
@@ -355,20 +417,20 @@ pub fn explain_path(path: &Path, rules: &RuleSet, options: &RecommendationOption
         filesystem::download_peers(&path, &options.home.join("Downloads"))
             .ok()
             .and_then(|peers| {
-                duplicates(peers.iter().map(PathBuf::as_path), rules, &protection).remove(&path)
+                duplicates(
+                    peers.iter().map(PathBuf::as_path),
+                    rules,
+                    &protection,
+                    NEVER_CANCEL,
+                )
+                .ok()?
+                .remove(&path)
             })
     } else {
         None
     };
-    let assessment = assess(
-        &path,
-        rules,
-        &protection,
-        options,
-        &mut git,
-        duplicate.as_ref(),
-        None,
-    );
+    let assessment = assess(&path, &context, &mut git, duplicate.as_ref(), None)
+        .expect("the non-cancellable explanation cannot be interrupted");
     let recommendation = assessment.candidate.map(|(item, _)| item);
     Explanation {
         path,
@@ -389,17 +451,22 @@ fn candidates(
     tree: &ScanTree,
     rules: &RuleSet,
     options: &RecommendationOptions,
-) -> Vec<ScannedCandidate> {
+    cancel: CancelCheck<'_>,
+) -> io::Result<Vec<ScannedCandidate>> {
     let enabled: Vec<_> = rules.enabled().collect();
     let mut output = Vec::new();
     let mut pending: Vec<_> = tree.roots().iter().map(|&id| (id, None)).collect();
     while let Some((id, parent)) = pending.pop() {
+        cancel.check()?;
         let Some(name) = tree.node_name(id) else {
             continue;
         };
         let kind = tree.node_kind(id);
         if kind == Some(NodeKind::Directory) {
-            pending.extend(tree.child_ids(id).map(|child| (child, Some(name))));
+            for child in tree.child_ids(id) {
+                cancel.check()?;
+                pending.push((child, Some(name)));
+            }
         }
         let alloc_bytes = tree.node_alloc_bytes(id).unwrap_or(0);
         if alloc_bytes < options.min_allocated_bytes {
@@ -447,19 +514,21 @@ fn candidates(
             });
         }
     }
-    output
+    Ok(output)
 }
 
 fn duplicates<'a>(
     paths: impl IntoIterator<Item = &'a Path>,
     rules: &RuleSet,
     protection: &Protection,
-) -> HashMap<PathBuf, Duplicate> {
+    cancel: CancelCheck<'_>,
+) -> io::Result<HashMap<PathBuf, Duplicate>> {
     let Some(rule) = rules.enabled().find(|rule| rule.needs_duplicate()) else {
-        return HashMap::new();
+        return Ok(HashMap::new());
     };
     let mut groups: HashMap<(OsString, u64), Vec<PathBuf>> = HashMap::new();
     for path in paths {
+        cancel.check()?;
         let Some(name) = path.file_name().filter(|name| rule.possible_file(name)) else {
             continue;
         };
@@ -482,7 +551,10 @@ fn duplicates<'a>(
         group.dedup();
         let mut originals = HashMap::new();
         for path in group {
-            let Ok(Some(copy)) = filesystem::installer_digest(path) else {
+            cancel.check()?;
+            let copy = filesystem::installer_digest(path, cancel);
+            cancel.check()?;
+            let Ok(Some(copy)) = copy else {
                 continue;
             };
             if let Some(original) = originals.get(&copy.digest) {
@@ -492,7 +564,14 @@ fn duplicates<'a>(
             }
         }
     }
-    result
+    Ok(result)
+}
+
+struct AssessmentContext<'a> {
+    rules: &'a RuleSet,
+    protection: &'a Protection,
+    options: &'a RecommendationOptions,
+    cancel: CancelCheck<'a>,
 }
 
 struct Assessment {
@@ -509,28 +588,35 @@ fn view_only(reason: impl Into<String>) -> Assessment {
 
 fn assess(
     path: &Path,
-    rules: &RuleSet,
-    protection: &Protection,
-    options: &RecommendationOptions,
+    context: &AssessmentContext<'_>,
     git: &mut git::Inspector,
     duplicate: Option<&Duplicate>,
     scan: Option<&ScannedCandidate>,
-) -> Assessment {
+) -> io::Result<Assessment> {
+    let AssessmentContext {
+        rules,
+        protection,
+        options,
+        cancel,
+    } = *context;
+    cancel.check()?;
     if let Some(reason) = protection.exclusion(path, None) {
-        return view_only(reason);
+        return Ok(view_only(reason));
     }
     let metadata = match checked_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) => return view_only(format!("Cannot verify the path. {error}")),
+        Err(error) => return Ok(view_only(format!("Cannot verify the path. {error}"))),
     };
     let Some((rule, confidence)) = rules.enabled().find_map(|rule| {
         rule.matches(path, &metadata, &options.home, duplicate.is_some())
             .map(|confidence| (rule, confidence))
     }) else {
-        return view_only("No enabled cleanup rule matches this path and its sentinels.");
+        return Ok(view_only(
+            "No enabled cleanup rule matches this path and its sentinels.",
+        ));
     };
     if let Some(reason) = protection.exclusion(path, Some(rule)) {
-        return view_only(reason);
+        return Ok(view_only(reason));
     }
 
     let mut reasons = vec![format!("Matches {} ({}).", rule.name, rule.id)];
@@ -542,7 +628,7 @@ fn assess(
     }
     if protection.in_trash(path) {
         reasons
-            .push("Review items already in Trash through the separate Empty Trash action.".into());
+            .push("Already in Trash. In Heft, use History to empty selected items that Heft moved and verified.".into());
         locked = true;
     }
     if scan.is_some_and(|scan| !scan.complete || scan.dataless) {
@@ -551,7 +637,7 @@ fn assess(
         );
         locked = true;
     }
-    let artifact = match filesystem::artifact(path, &metadata) {
+    let artifact = match filesystem::artifact(path, &metadata, cancel) {
         Ok(artifact) => {
             last_activity = last_activity.max(artifact.activity);
             Some(artifact)
@@ -563,8 +649,9 @@ fn assess(
         }
     };
 
+    cancel.check()?;
     let git_evidence = if artifact.is_some() {
-        git.inspect(path)
+        git.inspect(path, cancel)
     } else {
         git::Evidence {
             state: GitSafety::Unknown,
@@ -574,7 +661,8 @@ fn assess(
             signature: None,
         }
     };
-    if git_evidence.state == GitSafety::Dirty {
+    cancel.check()?;
+    if matches!(git_evidence.state, GitSafety::Dirty | GitSafety::Unknown) {
         locked = true;
     }
     reasons.extend(git_evidence.details);
@@ -590,7 +678,7 @@ fn assess(
         if locked {
             break;
         }
-        match filesystem::project_activity(activity_root, path, rules, &options.home) {
+        match filesystem::project_activity(activity_root, path, rules, &options.home, cancel) {
             Ok(activity) => last_activity = last_activity.max(activity),
             Err(error) => {
                 reasons.push(format!("Project activity could not be verified. {error}"));
@@ -598,6 +686,7 @@ fn assess(
             }
         }
     }
+    cancel.check()?;
     let staleness = staleness_factor(current_timestamp(), last_activity, rule.requires_idle_days);
     if staleness == 0.0 {
         reasons.push(format!(
@@ -610,8 +699,9 @@ fn assess(
     let (in_use, usage_reasons) = if locked {
         (InUse::NotChecked, Vec::new())
     } else {
-        in_use::inspect(path, metadata.is_dir(), project)
+        in_use::inspect(path, metadata.is_dir(), project, cancel)
     };
+    cancel.check()?;
     reasons.extend(usage_reasons);
     locked |= matches!(in_use, InUse::InUse | InUse::Unknown);
     let cross_volume = protection.cross_volume(&metadata);
@@ -637,7 +727,6 @@ fn assess(
         || rule.rebuild_cost == RebuildCost::Hours
         || !rule.regenerable
         || cross_volume
-        || git_evidence.state == GitSafety::Unknown
     {
         RecommendationState::NeedsExtraConfirm
     } else {
@@ -672,10 +761,10 @@ fn assess(
         artifact,
         git_signature: git_evidence.signature,
     });
-    Assessment {
+    Ok(Assessment {
         candidate: Some((item, signature)),
         reasons,
-    }
+    })
 }
 
 fn current_timestamp() -> i64 {

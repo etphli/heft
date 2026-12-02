@@ -48,6 +48,7 @@ struct AppMapCanvas: View {
                                           recommendationRevision: recommendationRevision)
                     ZStack {
                         HeftMapCanvas(controller: controller)
+                            .allowsHitTesting(previousSnapshot == request.snapshot && previousFocus?.id == focus.id)
                         if let failure {
                             ContentUnavailableView("Map unavailable", systemImage: "square.grid.2x2",
                                                    description: Text(failure + " Browse the folder list."))
@@ -125,7 +126,8 @@ struct AppMapCanvas: View {
                     ? (Double(node.allocatedBytes) / Double(parentSize)).formatted(.percent.precision(.fractionLength(1)))
                     : "0%"
                 let size = "\(sizeLabel(node.allocatedBytes)) allocated, \(share) of current folder"
-                let detail = matchedRules[node.path].map { size + "\nRule " + $0 } ?? size
+                let detail = [size, node.scanStatusText, matchedRules[node.path].map { "Rule " + $0 }]
+                    .compactMap { $0 }.joined(separator: "\n")
                 return MapNodeLabel(title: reviewPath(node.path), detail: detail,
                                     accessibilityDescription: "\(node.path), \(detail)")
             }

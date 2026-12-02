@@ -13,7 +13,7 @@ public enum MapCategory: UInt32, CaseIterable, Sendable {
     case system = 3
     /// Dataless iCloud / File Provider placeholders.
     case cloud = 4
-    /// Privacy-blocked directories.
+    /// Entries with access or I/O errors.
     case unreadable = 5
     /// Merged sub-pixel items.
     case other = 6
@@ -30,8 +30,8 @@ public enum MapCategory: UInt32, CaseIterable, Sendable {
         case .careful: "Needs care"
         case .personal: "Your files"
         case .system: "System"
-        case .cloud: "In iCloud"
-        case .unreadable: "Unreadable without Full Disk Access"
+        case .cloud: "Cloud placeholder"
+        case .unreadable: "Unreadable"
         case .other: "Smaller items"
         }
     }

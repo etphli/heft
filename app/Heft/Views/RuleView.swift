@@ -17,6 +17,17 @@ struct RuleView: View {
             .padding(.horizontal, 22).padding(.vertical, 12)
             Divider().overlay(HeftColor.rule)
             List {
+                Section("Cleanup options") {
+                    Toggle(isOn: Binding(get: { model.allowGenericBuilds }, set: model.setAllowGenericBuilds)) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Allow unidentified build folders in cleanup")
+                            Text("These folders require extra confirmation because their contents may be irreplaceable.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(model.scanning || model.changingFiles)
+                }
                 if let errors = model.snapshot?.ruleErrors, !errors.isEmpty {
                     Section("Rule validation") {
                         ForEach(Array(errors.enumerated()), id: \.offset) { _, error in

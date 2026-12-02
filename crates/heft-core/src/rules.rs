@@ -10,6 +10,8 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::scan::darwin::{MaterializationGuard, is_dataless};
+
 macro_rules! rule_enum {
     ($name:ident { $($variant:ident => $string:literal),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -148,6 +150,20 @@ impl RuleSet {
 
     pub fn load_from(directory: &Path) -> Self {
         let mut set = Self::builtin();
+        let _materialization = match MaterializationGuard::new() {
+            Ok(guard) => guard,
+            Err(error) => {
+                set.issue(directory.to_owned(), error);
+                return set;
+            }
+        };
+        if fs::symlink_metadata(directory).is_ok_and(|metadata| is_dataless(&metadata)) {
+            set.issue(
+                directory.to_owned(),
+                "The rules directory is a cloud placeholder.",
+            );
+            return set;
+        }
         let entries = match fs::read_dir(directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return set,
@@ -332,6 +348,9 @@ impl Rule {
         home: &Path,
         has_duplicate: bool,
     ) -> Option<Confidence> {
+        if is_dataless(meta) {
+            return None;
+        }
         let m = &self.matcher;
         let name = path.file_name()?;
         let parent = path.parent()?;
@@ -439,7 +458,9 @@ fn bundle_id(name: &OsStr) -> bool {
 
 fn sentinel_exists(base: &Path, name: &str) -> bool {
     let requires_file = name == "Podfile" || name.contains('.') || name.ends_with('*');
-    let valid = |meta: Metadata| meta.is_file() || (!requires_file && meta.is_dir());
+    let valid = |meta: Metadata| {
+        !is_dataless(&meta) && (meta.is_file() || (!requires_file && meta.is_dir()))
+    };
     if let Some(prefix) = name.strip_suffix('*') {
         fs::read_dir(base).is_ok_and(|entries| {
             entries.flatten().any(|entry| {
@@ -470,15 +491,25 @@ fn package_has_build(parent: &Path) -> bool {
 }
 
 pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
+    // The caller holds the materialization guard across the open and read.
+    ensure_local_file(&fs::symlink_metadata(path)?)?;
     // O_NONBLOCK avoids hanging if a regular file is replaced with a FIFO.
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() {
+    ensure_local_file(&file.metadata()?)?;
+    Ok(file)
+}
+
+fn ensure_local_file(metadata: &Metadata) -> io::Result<()> {
+    if is_dataless(metadata) {
+        return Err(io::Error::other("The file is a cloud placeholder."));
+    }
+    if !metadata.is_file() {
         return Err(io::Error::other("Expected a regular file."));
     }
-    Ok(file)
+    Ok(())
 }
 
 fn read_text(path: &Path) -> io::Result<String> {

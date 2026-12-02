@@ -17,7 +17,7 @@ hdiutil detach "$tmp/volume" -quiet
 codesign --verify --strict --deep "$tmp/Heft.app"
 program="$tmp/Heft.app/Contents/MacOS/Heft"
 test -x "$program"
-lipo -verify_arch "$(uname -m)" "$program"
+lipo "$program" -verify_arch "$(uname -m)"
 minimum=$(vtool -show-build "$program" | awk '$1 == "minos" { print $2; exit }')
 case "$minimum" in
     14.0|14.0.0) ;;

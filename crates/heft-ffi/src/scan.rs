@@ -30,8 +30,12 @@ impl RustScanControl {
 }
 
 impl RustScanControl {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn check(&self) -> Result<(), BridgeError> {
-        if self.cancelled.load(Ordering::Relaxed) {
+        if self.is_cancelled() {
             return Err(BridgeError::Cancelled);
         }
         Ok(())

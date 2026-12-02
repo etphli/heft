@@ -114,12 +114,84 @@ final class BridgeTests: XCTestCase {
         try snapshot.revalidate(id: item.id, extraConfirmed: true)
         XCTAssertTrue(FileManager.default.fileExists(atPath: sentinel.path))
 
+        let revised = snapshot.withRecommendationOptions(disabledRules: [], ignoredPaths: [])
+        let cancelled = HeftScanControl()
+        cancelled.cancel()
+        XCTAssertThrowsError(try revised.checkRecommendations(control: cancelled)) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+        let checked = try revised.checkRecommendations(control: HeftScanControl())
+        let checkedItem = try XCTUnwrap(checked.recommendations().first { $0.path == item.path })
+        XCTAssertNotEqual(checkedItem.id, item.id)
+        XCTAssertThrowsError(try checked.revalidate(id: item.id, extraConfirmed: true))
+        try checked.revalidate(id: checkedItem.id, extraConfirmed: true)
+        func colors(_ snapshot: HeftSnapshot) throws -> Data {
+            try snapshot.layout(nodeID: root.id, width: 640, height: 480,
+                                maxBoxes: 8, minimumPixelArea: 4).colors
+        }
+        XCTAssertEqual(try colors(revised), unassessed.colors)
+        XCTAssertEqual(try colors(checked), assessed.colors)
+
+        let ignored = checked.withRecommendationOptions(disabledRules: [], ignoredPaths: [sentinel.path])
+        XCTAssertEqual(try colors(ignored), unassessed.colors)
+        let checkedIgnored = try ignored.checkRecommendations(control: HeftScanControl())
+        XCTAssertFalse(try checkedIgnored.recommendations().contains { $0.path == item.path })
+        XCTAssertEqual(try colors(checkedIgnored), unassessed.colors)
+        XCTAssertThrowsError(try checkedIgnored.revalidate(id: checkedItem.id, extraConfirmed: true))
+
+        let disabled = checked.withRecommendationOptions(disabledRules: [item.ruleID, "generic-build"], ignoredPaths: [])
+        let checkedDisabled = try disabled.checkRecommendations(control: HeftScanControl())
+        XCTAssertEqual(try checkedDisabled.rules().first { $0.id == item.ruleID }?.matchCount, 0)
+        XCTAssertEqual(try colors(checkedDisabled), unassessed.colors)
+
+        for unassessed in [ignored, disabled] {
+            let refreshed = try unassessed.rescan(paths: [sentinel.path], control: HeftScanControl())
+            let assessedRefresh = try refreshed.checkRecommendations(control: HeftScanControl())
+            XCTAssertFalse(try assessedRefresh.recommendations().contains { $0.ruleID == item.ruleID })
+        }
+
         try FileManager.default.moveItem(at: output, to: fixture.appendingPathComponent("old-output"))
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
         try Data("is_debug = false\n".utf8).write(to: sentinel)
         XCTAssertThrowsError(try snapshot.revalidate(id: item.id, extraConfirmed: true)) { error in
             XCTAssertTrue(error.localizedDescription.contains("inode changed"), error.localizedDescription)
         }
+    }
+
+    func testGenericBuildOptInAppliesToAssessmentAndExplanation() throws {
+        let fixture = try makeFixtureDirectory()
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let build = fixture.appendingPathComponent("build", isDirectory: true)
+        let artifact = build.appendingPathComponent("fixture.bin")
+        try FileManager.default.createDirectory(at: build, withIntermediateDirectories: false)
+        try Data("fixture".utf8).write(to: artifact)
+        let old = Date(timeIntervalSinceNow: -30 * 86_400)
+        for url in [artifact, build, fixture] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        }
+
+        let scanned = try scan(fixture) { _ in }
+        let node = try XCTUnwrap(scanned.searchNames("build", limit: 1).first)
+        let original = try scanned.checkRecommendations(control: HeftScanControl())
+        let locked = try XCTUnwrap(original.recommendations().first { $0.ruleID == "generic-build" })
+        XCTAssertEqual(locked.state, .locked)
+        XCTAssertTrue(try original.explainNode(id: node.id, disabledRules: [], ignoredPaths: [])
+            .reasons.contains { $0.contains("view-only by default") })
+
+        let optedIn = scanned.withRecommendationOptions(disabledRules: [], ignoredPaths: [], allowGenericBuilds: true)
+        let assessed = try optedIn.checkRecommendations(control: HeftScanControl())
+        let candidate = try XCTUnwrap(assessed.recommendations().first { $0.ruleID == "generic-build" })
+        XCTAssertEqual(candidate.state, .needsExtraConfirm, candidate.reasons.joined(separator: " "))
+        XCTAssertFalse(try assessed.explainNode(id: node.id, disabledRules: [], ignoredPaths: [])
+            .reasons.contains { $0.contains("view-only by default") })
+        XCTAssertThrowsError(try assessed.revalidate(id: candidate.id, extraConfirmed: false))
+
+        let protected = build.appendingPathComponent(".git", isDirectory: true)
+        try FileManager.default.createDirectory(at: protected, withIntermediateDirectories: false)
+        let reassessed = try optedIn.checkRecommendations(control: HeftScanControl())
+        let protectedCandidate = try XCTUnwrap(reassessed.recommendations().first { $0.ruleID == "generic-build" })
+        XCTAssertEqual(protectedCandidate.state, .locked)
+        XCTAssertTrue(protectedCandidate.reasons.contains { $0.contains("protected data") })
     }
 
     func testRescanReturnsANewSnapshotAndRejectsOutsidePaths() throws {

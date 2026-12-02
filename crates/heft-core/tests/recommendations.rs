@@ -440,16 +440,50 @@ fn current_project_tool_locks_an_artifact_from_a_nested_working_directory() {
 fn unknown_git_never_validates_a_move_even_after_extra_confirmation() {
     let fixture = Fixture::new();
     let project = fixture.rust_project();
-    fixture.write("project/.git", "invalid worktree pointer");
+    let target = project.join("target");
     let rules = no_idle_rules(&fixture);
+    let before = fixture.snapshot(&project, &rules);
+    let id = item(&before, &target).id;
+    assert!(before.revalidate(id, false, &rules).is_ok());
+
+    fixture.write("project/.git", "invalid worktree pointer");
+    let error = before.revalidate(id, true, &rules).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Git safety could not be verified"),
+        "{error}"
+    );
+
     let snapshot = fixture.snapshot(&project, &rules);
-    let artifact = item(&snapshot, &project.join("target"));
+    let artifact = item(&snapshot, &target);
     assert_eq!(artifact.git, GitSafety::Unknown);
-    assert_eq!(artifact.state, RecommendationState::NeedsExtraConfirm);
-    assert!(matches!(
+    assert_eq!(artifact.state, RecommendationState::Locked);
+    assert_eq!(
         snapshot.revalidate(artifact.id, true, &rules),
-        Err(RevalidationError::Changed(_))
-    ));
+        Err(RevalidationError::Locked)
+    );
+}
+
+#[test]
+fn trash_explanation_describes_scoped_empty() {
+    let fixture = Fixture::new();
+    fixture.write(".Trash/example.txt", "existing Trash item");
+    let explanation = explain_path(
+        &fixture.home.join(".Trash"),
+        &RuleSet::builtin(),
+        &fixture.options,
+    );
+    let artifact = explanation.recommendation.unwrap();
+    assert_eq!(artifact.rule_id, "trash");
+    assert_eq!(artifact.state, RecommendationState::Locked);
+    assert!(
+        artifact.reasons.iter().any(|reason| {
+            reason.contains("History") && reason.contains("Heft moved and verified")
+        }),
+        "{:?}",
+        artifact.reasons
+    );
 }
 
 #[test]

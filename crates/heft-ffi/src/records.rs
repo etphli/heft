@@ -13,8 +13,32 @@ pub struct NodeSummary {
     pub allocated_bytes: u64,
     pub file_count: u64,
     pub is_directory: bool,
+    pub status: ScanNodeStatus,
     pub is_unreadable: bool,
     pub is_dataless: bool,
+}
+
+#[derive(uniffi::Enum)]
+pub enum ScanNodeStatus {
+    Complete,
+    UnreadablePrivacy,
+    IoError,
+    MountSkipped,
+    DuplicateDirectory,
+}
+
+#[derive(Clone, Default, uniffi::Record)]
+pub struct ScanCoverage {
+    pub unreadable_privacy: u64,
+    pub io_errors: u64,
+    pub mounts_skipped: u64,
+    pub dataless: u64,
+}
+
+#[derive(uniffi::Record)]
+pub struct PathExplanation {
+    pub matched_rule_id: Option<String>,
+    pub reasons: Vec<String>,
 }
 
 #[derive(uniffi::Record)]
