@@ -99,17 +99,21 @@ struct Node {
     alloc: u64,
     apparent: u64,
     mtime: i64,
-    name: u32,
+    name_or_directory: u32,
     parent: NodeId,
-    child: NodeId,
     sibling: NodeId,
-    dir_stats: u32,
     kind: NodeKind,
     status: NodeStatus,
     flags: u8,
 }
 
-const _: () = assert!(size_of::<Node>() <= 48);
+const _: () = assert!(size_of::<Node>() <= 40);
+
+struct Directory {
+    name: u32,
+    child: NodeId,
+    stats: Stats,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct LinkData {
@@ -215,18 +219,22 @@ impl TreeBuilder {
         if is_package {
             flags |= PACKAGE;
         }
-        let dir_stats = if kind == NodeKind::Directory {
+        let name_or_directory = if kind == NodeKind::Directory {
             let index = self.tree.directories.len() as u32;
-            self.tree
-                .directories
-                .push(leaf_stats(kind, status, entry.mtime));
+            self.tree.directories.push(Directory {
+                name,
+                child: NO_NODE,
+                stats: leaf_stats(kind, status, entry.mtime),
+            });
             index
         } else {
-            NO_NODE
+            name
         };
         let sibling = if let Some(parent) = parent {
-            let node = &mut self.tree.nodes[parent as usize];
-            std::mem::replace(&mut node.child, id)
+            let node = &self.tree.nodes[parent as usize];
+            debug_assert_eq!(node.kind, NodeKind::Directory);
+            let directory = &mut self.tree.directories[node.name_or_directory as usize];
+            std::mem::replace(&mut directory.child, id)
         } else {
             self.tree.roots.push(id);
             self.tree
@@ -244,11 +252,9 @@ impl TreeBuilder {
             alloc: entry.alloc_bytes,
             apparent: entry.apparent_bytes,
             mtime: entry.mtime,
-            name,
+            name_or_directory,
             parent: parent.unwrap_or(NO_NODE),
-            child: NO_NODE,
             sibling,
-            dir_stats,
             kind,
             status,
             flags,
@@ -291,7 +297,9 @@ impl TreeBuilder {
             let parent = &mut self.tree.nodes[node.parent as usize];
             parent.alloc = parent.alloc.saturating_add(node.alloc);
             parent.apparent = parent.apparent.saturating_add(node.apparent);
-            self.tree.directories[parent.dir_stats as usize].include(stats);
+            self.tree.directories[parent.name_or_directory as usize]
+                .stats
+                .include(stats);
         }
         self.tree
     }
@@ -334,7 +342,7 @@ pub struct ScanTree {
     nodes: Vec<Node>,
     inodes: Vec<u64>,
     pub(super) links: HashMap<Identity, LinkData>,
-    directories: Vec<Stats>,
+    directories: Vec<Directory>,
     names: Names,
     roots: Vec<NodeId>,
     root_paths: Vec<PathBuf>,
@@ -359,7 +367,11 @@ impl ScanTree {
     }
 
     pub fn child_ids(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        let first = self.nodes.get(id as usize).map(|node| node.child);
+        let first = self
+            .nodes
+            .get(id as usize)
+            .and_then(|node| self.directory(node))
+            .map(|directory| directory.child);
         std::iter::successors(first.filter(|&id| id != NO_NODE), |&id| {
             let next = self.nodes[id as usize].sibling;
             (next != NO_NODE).then_some(next)
@@ -368,7 +380,7 @@ impl ScanTree {
 
     pub fn node_name(&self, id: NodeId) -> Option<&OsStr> {
         let node = self.nodes.get(id as usize)?;
-        Some(self.names.get(node.name))
+        Some(self.name(node))
     }
 
     pub fn node_kind(&self, id: NodeId) -> Option<NodeKind> {
@@ -395,7 +407,7 @@ impl ScanTree {
         Some(NodeSummary {
             id,
             parent: (node.parent != NO_NODE).then_some(node.parent),
-            name: self.names.get(node.name).to_string_lossy().into_owned(),
+            name: self.name(node).to_string_lossy().into_owned(),
             kind: node.kind,
             status: node.status,
             alloc_bytes: node.alloc,
@@ -460,7 +472,7 @@ impl ScanTree {
         let mut tail = Vec::new();
         let mut node = self.nodes.get(id as usize)?;
         while node.parent != NO_NODE {
-            tail.push(self.names.get(node.name));
+            tail.push(self.name(node));
             id = node.parent;
             node = &self.nodes[id as usize];
         }
@@ -529,26 +541,58 @@ impl ScanTree {
     }
 
     pub fn search_names(&self, query: &str, limit: usize) -> Vec<NodeSummary> {
-        let query = query.to_lowercase();
-        self.node_ids()
-            .filter(|&id| {
-                self.node_name(id)
-                    .unwrap()
-                    .to_string_lossy()
-                    .to_lowercase()
-                    .contains(&query)
-            })
+        self.matching_name_ids(query)
             .take(limit)
             .filter_map(|id| self.node(id))
             .collect()
     }
 
-    fn stats(&self, node: &Node) -> Stats {
-        if node.dir_stats == NO_NODE {
-            leaf_stats(node.kind, node.status, node.mtime)
-        } else {
-            self.directories[node.dir_stats as usize]
+    /// Return a page in snapshot node order and the total count across the snapshot.
+    pub fn search_names_page(
+        &self,
+        query: &str,
+        limit: usize,
+        offset: usize,
+    ) -> (Vec<NodeSummary>, usize) {
+        let mut nodes = Vec::new();
+        let mut total_matches = 0;
+        for (index, id) in self.matching_name_ids(query).enumerate() {
+            total_matches = index + 1;
+            if index >= offset && nodes.len() < limit {
+                nodes.push(self.node(id).unwrap());
+            }
         }
+        (nodes, total_matches)
+    }
+
+    fn matching_name_ids(&self, query: &str) -> impl Iterator<Item = NodeId> + '_ {
+        let query = query.to_lowercase();
+        self.node_ids().filter(move |&id| {
+            self.node_name(id)
+                .unwrap()
+                .to_string_lossy()
+                .to_lowercase()
+                .contains(&query)
+        })
+    }
+
+    fn directory(&self, node: &Node) -> Option<&Directory> {
+        (node.kind == NodeKind::Directory)
+            .then(|| &self.directories[node.name_or_directory as usize])
+    }
+
+    fn name(&self, node: &Node) -> &OsStr {
+        self.names.get(
+            self.directory(node)
+                .map_or(node.name_or_directory, |directory| directory.name),
+        )
+    }
+
+    fn stats(&self, node: &Node) -> Stats {
+        self.directory(node).map_or_else(
+            || leaf_stats(node.kind, node.status, node.mtime),
+            |directory| directory.stats,
+        )
     }
 
     fn compare(&self, left: NodeId, right: NodeId, sort: NodeSort) -> Ordering {
@@ -560,7 +604,7 @@ impl ScanTree {
             NodeSort::NewestFirst => self.stats(b).newest.cmp(&self.stats(a).newest),
             NodeSort::NameAscending => Ordering::Equal,
         };
-        order.then_with(|| self.names.get(a.name).cmp(self.names.get(b.name)))
+        order.then_with(|| self.name(a).cmp(self.name(b)))
     }
 }
 
