@@ -41,3 +41,7 @@ print(f"Run {sys.argv[3]}: {result['files']:,} files, {result['entries']:,} entr
       f"{len(result['issues']):,} total issues")
 PY
 done
+
+if [[ -n ${HEFT_BENCHMARK_PROGRAM:-} ]]; then
+    python3 "$repo/scripts/measure-app.py" "$HEFT_BENCHMARK_PROGRAM" "$scan_root" 1000000
+fi
