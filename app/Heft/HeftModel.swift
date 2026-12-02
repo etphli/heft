@@ -146,6 +146,22 @@ final class HeftModel {
         #endif
     }
 
+    #if DEBUG && !HEFT_FIXTURE
+    init(syntheticWorker: HeftWorker, roots: [String]) {
+        self.worker = syntheticWorker
+        self.roots = roots
+        defaultRoots = roots
+        fixture = true
+        defaults = nil
+        disabledRules = []
+        ignoredPaths = []
+        refreshEnabled = false
+        checkRecommendations = { indexed, control in
+            try await Self.assessRecommendations(indexed, control)
+        }
+    }
+    #endif
+
     var supportsSystemIntegration: Bool {
         !fixture && Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
@@ -429,6 +445,7 @@ final class HeftModel {
 
     func checkPermissions() {
         #if !HEFT_FIXTURE
+        guard !fixture else { return }
         let rawPath = "/Library/Application Support/com.apple.TCC"
         do { _ = try FileManager.default.contentsOfDirectory(atPath: rawPath); permissionRestricted = false }
         catch {
