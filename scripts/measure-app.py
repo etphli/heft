@@ -35,6 +35,21 @@ try:
     else:
         sys.exit(f"The native app did not record the requested tree ({indexed} files verified).")
     time.sleep(5)
+    # Window metadata is sufficient; the benchmark never records pixels.
+    subprocess.run(["xcrun", "swift", "-", str(process.pid)], input="""
+import CoreGraphics
+import Foundation
+let pid = Int(CommandLine.arguments[1])!
+let flags: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+let windows = CGWindowListCopyWindowInfo(flags, kCGNullWindowID) as? [[String: Any]] ?? []
+let visible = windows.contains { window in
+    guard window[kCGWindowOwnerPID as String] as? Int == pid,
+          window[kCGWindowLayer as String] as? Int == 0,
+          let bounds = window[kCGWindowBounds as String] as? [String: Double] else { return false }
+    return (bounds["Width"] ?? 0) >= 700 && (bounds["Height"] ?? 0) >= 450
+}
+guard visible else { fatalError("The benchmark could not verify a visible Heft window.") }
+""", text=True, check=True)
     samples = []
     for _ in range(10):
         samples.append(int(subprocess.check_output(["ps", "-p", str(process.pid), "-o", "rss="])))
