@@ -2,9 +2,13 @@
 
 # Heft
 
-Heft is a local disk explorer for macOS 14 and later. The project pairs a Rust core with a native SwiftUI and Metal app through UniFFI. Apple Silicon is the primary target.
+Heft is a local disk explorer for Apple Silicon Macs running macOS 14 or later. Open a folder in the 3D map, switch to a flat treemap or list, and inspect the files behind its size.
 
-Heft reports allocated bytes. APFS clones and snapshots can make reclaim estimates larger than the space actually recovered. The app design limits cleanup to specific items you preview and explicitly confirm. Only known rules can identify cleanup candidates. Heft runs locally, with no telemetry or network access.
+[Download Heft](https://github.com/etphli/heft/releases/latest) · [Watch the two product films](https://etphli.github.io/heft/) · [Installation guide](docs/install.md)
+
+[![Heft’s 3D map of a synthetic workspace](site/media/map-exploration.jpg)](https://etphli.github.io/heft/#map)
+
+Heft reports allocated bytes. APFS clones and snapshots can make reclaim estimates larger than the space actually recovered. Cleanup shows why each item matched, its rebuild cost and whether the safety checks passed. Preview the paths before moving them to Trash. History lets you restore them or empty individual items after a fresh check. Heft measures the volume’s free-space change after each restore or empty. It runs locally, with no telemetry or network access.
 
 The native app is designed to run with Hardened Runtime outside App Sandbox. macOS may withhold protected directories until you grant Full Disk Access. Heft reports those directories as unreadable.
 

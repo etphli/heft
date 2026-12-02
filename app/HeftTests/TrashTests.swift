@@ -25,6 +25,21 @@ final class TrashTests: XCTestCase {
         return try XCTUnwrap(report.results.first?.item, report.results.map(\.message).joined(separator: ", "))
     }
 
+    func testUndoAndEmptyWhenTrashAllowsNamedAccessOnly() throws {
+        try withFixture { workspace, service in
+            let first = try moveFixture(workspace, with: service)
+            // The user can act on a known child without permission to list the Trash.
+            XCTAssertEqual(chmod(workspace.trash.path, 0o300), 0)
+            defer { _ = chmod(workspace.trash.path, 0o700) }
+            let restored = try XCTUnwrap(service.restore([first.id], alongside: false).first)
+            XCTAssertTrue(restored.succeeded, restored.message)
+            let second = try moveFixture(workspace, with: service)
+            let preview = try service.previewEmpty([second.id])
+            let emptied = try XCTUnwrap(service.empty(preview).first)
+            XCTAssertTrue(emptied.succeeded, emptied.message)
+        }
+    }
+
     func testMoveUndoAndEmptyWithPersistentLedger() throws {
         try withFixture { workspace, service in
             let artifact = workspace.root.appendingPathComponent("indexer/target")
