@@ -36,4 +36,14 @@ scripts/benchmark-scan.sh --million
 
 The second command creates a disposable million-file tree and reports two successive scans, wall time, throughput, peak resident memory, and unreadable locations. Run it on a volume with space for the temporary files and filesystem metadata.
 
+Measured on an Apple M1 running macOS 26.7.3, using release builds.
+
+| Read-only workload | Wall time | Peak CLI memory |
+| --- | ---: | ---: |
+| Generated million-file tree, first scan | 4.76 s | 86.5 MiB |
+| Same tree, repeat scan | 3.33 s | 81.1 MiB |
+| Home folder, 1,521,165 entries including 1,283,334 files | 9.93 s | 159.2 MiB |
+
+The home scan recorded 162 unreadable directories. A separate test laid out 20,000 files in 2.21 ms after indexing. That measurement covers tile geometry. Run it with `cargo test --release -p heft-core --test map_benchmark -- --ignored --nocapture`.
+
 Licensed under MIT OR Apache-2.0.
