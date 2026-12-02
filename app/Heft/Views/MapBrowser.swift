@@ -27,7 +27,10 @@ struct MapBrowser: View {
             let query = currentQuery(for: snapshot)
             browser(snapshot, query: query)
                 .task(id: query) { await load(snapshot, query: query) }
-                .onChange(of: query.snapshot) { selection = nil }
+                .onChange(of: query.snapshot) {
+                    offset = 0
+                    selection = nil
+                }
                 .onExitCommand(perform: goUp)
                 .sheet(item: $inspection) { inspection in
                     MapExplanation(inspection: inspection, displayPath: model.listPath(inspection.node.path),
@@ -158,6 +161,7 @@ struct MapBrowser: View {
         let rows = page.rows
         let isSearch = !page.query.search.isEmpty
         let offset = page.query.offset
+        let isPaged = page.canAdvance || offset > 0
         return VStack(spacing: 0) {
             if rows.isEmpty {
                 ContentUnavailableView(isSearch ? "No matching names" : page.levels.isEmpty ? "No scanned folders" : "Empty folder",
@@ -202,14 +206,35 @@ struct MapBrowser: View {
                     enter(row, snapshot: snapshot)
                     return .handled
                 }
+                .id(isSearch ? offset : 0)
             }
-            if page.canAdvance || offset > 0 {
+            if isPaged || (isSearch && !rows.isEmpty) {
                 HStack {
-                    Text("Items \(Int(offset) + 1)–\(Int(offset) + rows.count)")
-                        .foregroundStyle(.secondary)
+                    let start = Int(offset) + 1
+                    let end = Int(offset) + rows.count
+                    Group {
+                        if let total = page.totalMatches {
+                            if rows.isEmpty {
+                                Text("\(total) results")
+                            } else {
+                                Text("Results \(start)–\(end) of \(total)")
+                            }
+                        } else {
+                            Text("Items \(start)–\(end)")
+                        }
+                    }
+                    .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Previous") { self.offset -= pageSize }.disabled(offset == 0)
-                    Button("Next") { self.offset += pageSize }.disabled(!page.canAdvance)
+                    if isPaged {
+                        Button("Previous") {
+                            changePage(to: max(offset, pageSize) - pageSize, clearSelection: isSearch)
+                        }
+                        .disabled(offset == 0)
+                        Button("Next") {
+                            changePage(to: offset + pageSize, clearSelection: isSearch)
+                        }
+                        .disabled(!page.canAdvance)
+                    }
                 }
                 .padding(.horizontal, 20).padding(.vertical, 10)
             }
@@ -223,9 +248,17 @@ struct MapBrowser: View {
             Button("Explain") { inspect(node, snapshot: snapshot) }
             if model.recommendations.contains(where: { $0.path == node.path }) {
                 Button("Show in Cleanup") { showInCleanup(node) }
-                Button("Ignore This Path") { model.setIgnore(node.path, ignored: true) }
+            }
+            let ignored = model.ignoredPaths.contains(node.path)
+            Button(ignored ? "Remove from Ignore List" : "Add to Ignore List") {
+                model.setIgnore(node.path, ignored: !ignored)
             }
         }
+    }
+
+    private func changePage(to offset: UInt32, clearSelection: Bool) {
+        self.offset = offset
+        if clearSelection { selection = nil }
     }
 
     private func navigate(to destination: MapLocation) {
@@ -297,7 +330,10 @@ struct MapBrowser: View {
         guard loaded?.query != query else { return }
         let pageSize = pageSize
         do {
-            if !query.search.isEmpty { try await Task.sleep(for: .milliseconds(140)) }
+            if !query.search.isEmpty,
+               loaded?.query.search != query.search || loaded?.query.snapshot != query.snapshot {
+                try await Task.sleep(for: .milliseconds(140))
+            }
             let loaded = try await Task.detached {
                 try MapPage(snapshot: snapshot, query: query, pageSize: pageSize)
             }.value

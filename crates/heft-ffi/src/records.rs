@@ -18,6 +18,12 @@ pub struct NodeSummary {
     pub is_dataless: bool,
 }
 
+#[derive(uniffi::Record)]
+pub struct NameSearchPage {
+    pub nodes: Vec<NodeSummary>,
+    pub total_matches: u32,
+}
+
 #[derive(uniffi::Enum)]
 pub enum ScanNodeStatus {
     Complete,

@@ -6,6 +6,39 @@ import HeftKit
 #endif
 
 final class MapBrowserTests: XCTestCase {
+    func testNameSearchPagesAcrossAllMatches() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let folder = try makeDirectory("nested", in: fixture)
+        for index in 0..<101 {
+            try Data().write(to: folder.appendingPathComponent("match-\(index).txt"))
+        }
+        try Data().write(to: folder.appendingPathComponent("other.txt"))
+
+        let snapshot = try scan([fixture])
+        let first = try page(snapshot, at: .initial, search: "MATCH-")
+        let second = try page(snapshot, at: first.query.location, search: "MATCH-", offset: 100)
+        XCTAssertEqual(first.rows.count, 100)
+        XCTAssertTrue(first.canAdvance)
+        XCTAssertEqual(first.totalMatches, 101)
+        XCTAssertEqual(first.rows.map(\.id), try snapshot.searchNames("MATCH-", limit: 100).map(\.id))
+        XCTAssertEqual(second.query.offset, 100)
+        XCTAssertEqual(second.rows.count, 1)
+        XCTAssertFalse(second.canAdvance)
+        XCTAssertEqual(second.totalMatches, 101)
+        XCTAssertEqual(Set((first.rows + second.rows).map(\.id)).count, 101)
+
+        let previous = try page(snapshot, at: second.query.location, search: "MATCH-")
+        XCTAssertEqual(previous.rows.map(\.id), first.rows.map(\.id))
+        let last = try XCTUnwrap(second.rows.first)
+        XCTAssertEqual(try snapshot.lineage(id: last.id).map(\.name), [fixture.lastPathComponent, "nested", last.name])
+
+        let noMatches = try page(snapshot, at: first.query.location, search: "missing")
+        XCTAssertTrue(noMatches.rows.isEmpty)
+        XCTAssertEqual(noMatches.totalMatches, 0)
+        XCTAssertFalse(noMatches.canAdvance)
+    }
+
     func testDeepSearchOpensRealAncestorsAndListChildren() throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture) }

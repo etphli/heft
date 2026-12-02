@@ -120,6 +120,33 @@ fn fixture_matches_du_and_retains_unreadable_entries() {
 }
 
 #[test]
+fn name_search_pages_keep_snapshot_order_and_count() {
+    let fixture = tempfile::tempdir().unwrap();
+    for index in 0..101 {
+        fs::write(fixture.path().join(format!("artifact-{index:03}")), b"").unwrap();
+    }
+    fs::write(fixture.path().join("other"), b"").unwrap();
+    let tree = scan(&[fixture.path().to_owned()], ScanOptions::default()).unwrap();
+
+    let (first, count) = tree.search_names_page("ARTIFACT-", 100, 0);
+    assert_eq!(first.len(), 100);
+    assert_eq!(count, 101);
+    assert_eq!(first, tree.search_names("ARTIFACT-", 100));
+    let (last, count) = tree.search_names_page("ARTIFACT-", 100, 100);
+    assert_eq!(last.len(), 1);
+    assert_eq!(count, 101);
+    assert_eq!(
+        [first, last].concat(),
+        tree.search_names("ARTIFACT-", usize::MAX)
+    );
+    for (limit, offset) in [(100, 101), (100, usize::MAX), (0, 0)] {
+        let (empty, count) = tree.search_names_page("ARTIFACT-", limit, offset);
+        assert!(empty.is_empty());
+        assert_eq!(count, 101);
+    }
+}
+
+#[test]
 fn roots_are_deduplicated_and_symlink_ancestors_are_rejected() {
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("directory");

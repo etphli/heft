@@ -11,8 +11,8 @@ use heft_core::scan::{
 use crate::recommendations::Recommendations;
 use crate::scan::{RustScanControl, wait_for_scan};
 use crate::{
-    BridgeError, LayoutBuffer, NodeSummary, PathExplanation, Recommendation, RuleSummary,
-    ScanCoverage, ScanNodeStatus,
+    BridgeError, LayoutBuffer, NameSearchPage, NodeSummary, PathExplanation, Recommendation,
+    RuleSummary, ScanCoverage, ScanNodeStatus,
 };
 
 #[derive(uniffi::Object)]
@@ -220,6 +220,16 @@ impl RustSnapshot {
             .into_iter()
             .map(|node| self.summary(node))
             .collect())
+    }
+
+    pub fn search_names_page(&self, query: String, limit: u32, offset: u32) -> NameSearchPage {
+        let (nodes, total_matches) =
+            self.tree
+                .search_names_page(&query, limit as usize, offset as usize);
+        NameSearchPage {
+            nodes: nodes.into_iter().map(|node| self.summary(node)).collect(),
+            total_matches: total_matches as u32,
+        }
     }
 
     pub fn top_directories(&self, limit: u32) -> Result<Vec<NodeSummary>, BridgeError> {

@@ -19,6 +19,11 @@ struct NodeSummary: Sendable {
     var isDataless = false
 }
 
+struct NameSearchPage: Sendable {
+    let nodes: [NodeSummary]
+    let totalMatches: UInt32
+}
+
 enum ScanNodeStatus: Sendable { case complete, unreadablePrivacy, ioError, mountSkipped, duplicateDirectory }
 
 struct ScanCoverage: Sendable {
@@ -126,7 +131,23 @@ struct HeftSnapshot: Sendable {
     }
 
     func searchNames(_ query: String, limit: UInt32) throws -> [NodeSummary] {
-        Array(nodes.filter { $0.name.localizedCaseInsensitiveContains(query) }.prefix(Int(limit)))
+        Array(matchingNames(query).prefix(Int(limit)))
+    }
+
+    func searchNamesPage(_ query: String, limit: UInt32, offset: UInt32) -> NameSearchPage {
+        var rows: [NodeSummary] = []
+        var totalMatches: UInt32 = 0
+        for node in matchingNames(query) {
+            if totalMatches >= offset, rows.count < Int(limit) {
+                rows.append(node)
+            }
+            totalMatches += 1
+        }
+        return NameSearchPage(nodes: rows, totalMatches: totalMatches)
+    }
+
+    private func matchingNames(_ query: String) -> LazyFilterSequence<[NodeSummary]> {
+        nodes.lazy.filter { $0.name.localizedCaseInsensitiveContains(query) }
     }
 
     func topDirectories(limit: UInt32) throws -> [NodeSummary] {

@@ -38,6 +38,7 @@ struct MapPage: Sendable {
     let levels: [NodeSummary]
     let rows: [NodeSummary]
     let canAdvance: Bool
+    let totalMatches: UInt32?
 
     init(snapshot: HeftSnapshot, query requested: MapQuery, pageSize: UInt32) throws {
         levels = try requested.location.levels(in: snapshot)
@@ -46,9 +47,15 @@ struct MapPage: Sendable {
         query = MapQuery(snapshot: requested.snapshot, location: location, search: requested.search, offset: offset)
 
         if !query.search.isEmpty {
-            rows = try snapshot.searchNames(query.search, limit: pageSize)
-            canAdvance = false
-        } else if let folder = levels.last {
+            let results = snapshot.searchNamesPage(query.search, limit: pageSize, offset: offset)
+            rows = results.nodes
+            totalMatches = results.totalMatches
+            canAdvance = Int(offset) + rows.count < Int(results.totalMatches)
+            return
+        }
+
+        totalMatches = nil
+        if let folder = levels.last {
             let children = try snapshot.children(nodeID: folder.id, limit: pageSize + 1, offset: offset)
             rows = Array(children.prefix(Int(pageSize)))
             canAdvance = children.count > pageSize

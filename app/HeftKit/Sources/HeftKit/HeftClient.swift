@@ -69,6 +69,10 @@ public final class HeftSnapshot: Sendable {
         try native.searchNames(query: query, limit: limit)
     }
 
+    public func searchNamesPage(_ query: String, limit: UInt32, offset: UInt32) -> NameSearchPage {
+        native.searchNamesPage(query: query, limit: limit, offset: offset)
+    }
+
     public func topDirectories(limit: UInt32) throws -> [NodeSummary] {
         try native.topDirectories(limit: limit)
     }
