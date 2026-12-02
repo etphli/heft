@@ -8,6 +8,8 @@ Heft reports allocated bytes. APFS clones and snapshots can make reclaim estimat
 
 The native app is designed to run with Hardened Runtime outside App Sandbox. macOS may withhold protected directories until you grant Full Disk Access. Heft reports those directories as unreadable.
 
+Read about [cleanup and undo](docs/cleanup.md), [how the scanner and map work](docs/architecture.md), and [how to write a rule](rules/schema.md).
+
 ## Build from source
 
 For the CLI, install stable Rust and the macOS Command Line Tools. Building the native app also requires full Xcode and its Swift toolchain.
