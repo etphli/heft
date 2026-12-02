@@ -33,3 +33,14 @@ jobs:
           path: ${{ runner.temp }}/heft-site
       - id: deploy
         uses: actions/deploy-pages@v4
+      - name: Verify the public page and films
+        env:
+          SITE_URL: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          set -eu
+          cd site
+          for asset in index.html icon.svg media/*; do
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+              "${SITE_URL%/}/$asset?revision=$GITHUB_SHA" --output "$RUNNER_TEMP/heft-public-file"
+            cmp "$asset" "$RUNNER_TEMP/heft-public-file"
+          done
