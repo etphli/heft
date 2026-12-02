@@ -14,7 +14,7 @@ bundle="$stage/image/Heft.app"
 mkdir -p "$bundle/Contents/"{MacOS,Resources} "$stage/Heft.iconset" dist
 install -m 755 "$bin/Heft" "$bundle/Contents/MacOS/Heft"
 for resource in "$bin"/*.bundle; do
-    [[ -d $resource ]] && ditto "$resource" "$bundle/$(basename "$resource")"
+    [[ -d $resource ]] && ditto "$resource" "$bundle/Contents/Resources/$(basename "$resource")"
 done
 sips -s format png assets/icon.svg --out "$stage/icon.png" >/dev/null
 for points in 16 32 128 256 512; do

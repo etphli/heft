@@ -2,7 +2,7 @@
 # Verify an installed copy outside both the mounted image and the build tree.
 set -euo pipefail
 image=${1:?Pass a packaged Heft disk image}
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/heft-image.XXXXXXXX")
 cleanup() {
     if mount | grep -Fq " on $tmp/volume "; then
         hdiutil detach "$tmp/volume" -quiet || return
