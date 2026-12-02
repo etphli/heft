@@ -1,0 +1,22 @@
+WEBVTT
+
+1
+00:00:02.600 --> 00:00:06.800
+Heft spots a Rust build folder
+indexer/target is build output that cargo build can recreate. Heft recommends it, nothing more.
+
+2
+00:00:07.000 --> 00:00:12.400
+You choose each item
+Recommendations show confidence, git state, open files and rebuild cost. Locked items stay locked.
+
+3
+00:00:12.600 --> 00:00:16.800
+Preview before anything moves
+The sheet lists every selected path. Heft checks each item again, then moves it to Trash.
+
+4
+00:00:17.000 --> 00:00:21.800
+Undo puts it back
+The ledger restores items from Trash and reports the measured change in free space.
+
