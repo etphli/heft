@@ -2,6 +2,7 @@ name: Million-file benchmark
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     paths:
       - 'crates/heft-core/src/scan/**'
       - 'scripts/benchmark-scan.sh'
@@ -16,6 +17,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: million-file-benchmark-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scan:

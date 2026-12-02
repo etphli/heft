@@ -2,11 +2,15 @@ name: macOS app
 on:
   pull_request:
   push:
-    branches: ['**']
+    branches: [main]
     tags: ['v*']
 
 permissions:
   contents: read
+
+concurrency:
+  group: macos-app-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   package:
