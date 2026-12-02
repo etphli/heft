@@ -53,6 +53,6 @@ Measured on an Apple M1 running macOS 26.7.3, using release builds.
 | Home folder, initial scanner, 1.28 million files | 9.93 s | 159.2 MiB | 134,701 |
 | Home folder, with inode tracking for subtree refresh, 1.29 million files | 20.95 s | 101.3 MiB | 63,172 |
 
-Both home runs recorded 162 unreadable directories. The million-file measurements were taken before adding inode tracking. The rerun stopped at the disk-space guard during fixture generation. A separate test laid out 20,000 files in 2.21 ms after indexing. That measurement covers tile geometry. Run it with `cargo test --release -p heft-core --test map_benchmark -- --ignored --nocapture`.
+Both home runs recorded 162 unreadable directories. The local million-file measurements predate inode tracking. On a hosted Apple Silicon macOS runner, the current scanner indexed 1,000,117 files in 5.24 s on the first pass (107.5 MiB peak RSS) and 4.76 s on the second (107.6 MiB). Both passes reported the fixture’s one unreadable directory. [Hosted benchmark](https://github.com/etphli/heft/actions/runs/46984203099). A separate test laid out 20,000 files in 2.21 ms after indexing. That measurement covers tile geometry. Run it with `cargo test --release -p heft-core --test map_benchmark -- --ignored --nocapture`.
 
 Licensed under MIT OR Apache-2.0.
