@@ -172,7 +172,7 @@ results through `emphasizedNodeIDs` and `selectedNodeID`.
 | Pinch, mouse wheel, `+` `-` | Zoom · rotate gesture: yaw |
 | Right-click, ⇧F10, VoiceOver “show menu” | Context menu built from `contextActions` |
 | ← → ↑ ↓ | Move selection to the nearest box in that screen direction |
-| Tab / ⇧Tab, Home | Next / previous box by size, largest box |
+| Tab / ⇧Tab, Home | Move focus to the next / previous control, select the largest box |
 | Return | `onActivate` for the selection |
 | Esc, ⌘↑, Delete | `onNavigateUp` |
 | ⌥ + arrows, ⇧ + arrows, `0` | Orbit, pan, reset camera |

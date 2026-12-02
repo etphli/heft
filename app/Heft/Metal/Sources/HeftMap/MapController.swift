@@ -333,15 +333,6 @@ public final class MapController: NSObject, ObservableObject {
         }
     }
 
-    func cycleSelection(forward: Bool) {
-        guard !sizeOrder.isEmpty else { return }
-        guard let current = state.selectedIndex, let pos = sizeOrder.firstIndex(of: current) else {
-            return select(index: forward ? sizeOrder.first : sizeOrder.last)
-        }
-        let next = (pos + (forward ? 1 : -1) + sizeOrder.count) % sizeOrder.count
-        select(index: sizeOrder[next])
-    }
-
     func selectLargest() { select(index: sizeOrder.first) }
 
     func activateSelection() {

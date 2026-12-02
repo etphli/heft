@@ -73,8 +73,8 @@ struct MapBrowser: View {
                                            description: Text(loadError))
                 } else {
                     #if HEFT_MAP
-                    if let snapshot = model.snapshot, let focus = levels.last ?? snapshot.roots.first,
-                       explorerLayout != .list {
+                    if let snapshot = model.snapshot, let focus = levels.last,
+                       explorerLayout != .list && search.isEmpty {
                         HSplitView {
                             AppMapCanvas(snapshot: snapshot, focus: focus, displayPath: model.listPath(focus.path),
                                          flat: explorerLayout == .flat,
@@ -84,7 +84,7 @@ struct MapBrowser: View {
                                          selection: $selection,
                                          emphasized: search.isEmpty ? [] : Set(rows.map(\.id)),
                                          navigateUp: goUp,
-                                         activate: { enter($0, source: .map) },
+                                         activate: enter,
                                          action: handleMapAction)
                                 .frame(minWidth: 390)
                             directoryList.frame(minWidth: 265, idealWidth: 320)
@@ -98,8 +98,8 @@ struct MapBrowser: View {
             .task(id: Query(focus: levels.last?.id, search: search, offset: offset, scan: model.scannedAt)) {
                 await load()
             }
-            .onChange(of: model.scannedAt) {
-                levels = []
+            .onChange(of: model.scannedAt, initial: true) {
+                levels = Array((model.snapshot?.roots ?? []).prefix(1))
                 offset = 0
                 selection = nil
             }
@@ -115,6 +115,7 @@ struct MapBrowser: View {
         ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 Button("Folders") {
+                    selection = nil
                     levels = []
                     offset = 0
                     search = ""
@@ -206,9 +207,7 @@ struct MapBrowser: View {
         }
     }
 
-    private enum Source { case list, map }
-
-    private func enter(_ node: NodeSummary, source: Source = .list) {
+    private func enter(_ node: NodeSummary) {
         guard node.isDirectory, !node.isUnreadable else {
             selection = node.id
             return
@@ -217,9 +216,6 @@ struct MapBrowser: View {
         offset = 0
         selection = nil
         if levels.last?.id != node.id {
-            if source == .map, levels.isEmpty, let root = model.snapshot?.roots.first, root.id != node.id {
-                levels.append(root)
-            }
             levels.append(node)
         }
     }

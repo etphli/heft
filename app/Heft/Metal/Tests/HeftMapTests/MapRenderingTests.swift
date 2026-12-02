@@ -88,13 +88,13 @@ struct MapRenderingTests {
         c.onActivate = { activated.append($0.nodeID) }
         c.onNavigateUp = { wentUp += 1 }
 
-        view.keyDown(with: key("\t", code: 48))
+        view.keyDown(with: key(String(UnicodeScalar(UInt32(NSHomeFunctionKey))!), code: 115))
         let largest = MapNavigator.sizeOrder(c.layout)[0]
         #expect(c.state.selectedIndex == largest)
         #expect(c.selectedNodeID == c.layout.box(at: largest).nodeID)
 
         view.keyDown(with: key("\t", code: 48))
-        #expect(c.state.selectedIndex == MapNavigator.sizeOrder(c.layout)[1])
+        #expect(c.state.selectedIndex == largest) // Tab belongs to the window focus loop.
 
         // Arrow keys move to a neighbour; from any box at least one direction has one.
         let before = c.state.selectedIndex

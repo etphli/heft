@@ -124,8 +124,8 @@ final class HeftMapView: MTKView {
         case .downArrow?:
             if command { c.activateSelection() }
             else if option { c.orbit(dx: 0, dy: -step) } else if shift { c.pan(dx: 0, dy: step) } else { c.moveSelection(.down) }
-        case .tab?: c.cycleSelection(forward: true)
-        case .backTab?: c.cycleSelection(forward: false)
+        case .tab? where !shift: window?.selectNextKeyView(self)
+        case .tab?, .backTab?: window?.selectPreviousKeyView(self)
         case .home?: c.selectLargest()
         case .carriageReturn?, .enter?, .newline?: c.activateSelection()
         case .delete?, .deleteForward?: c.navigateUp()
