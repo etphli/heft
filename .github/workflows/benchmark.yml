@@ -10,33 +10,14 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: cargo build --release --locked -p heft-cli
-      - name: Create a million-file fixture
-        shell: python3 {0}
+      - name: Measure two consecutive directory scans
+        shell: bash
         run: |
-          import os
-          from pathlib import Path
-
-          root = Path(os.environ["RUNNER_TEMP"]) / "heft-benchmark"
-          root.mkdir()
-          for directory in range(1000):
-              shard = root / f"group-{directory:04d}"
-              shard.mkdir()
-              for file in range(1000):
-                  with (shard / f"file-{file:04d}").open("xb") as stream:
-                      if file == 0:
-                          stream.write(b"x" * 4096)
-      - name: Measure two successive directory scans
-        run: |
+          set -o pipefail
           uname -mv > benchmark.txt
-          for run in 1 2; do
-            echo "Scan $run" >> benchmark.txt
-            /usr/bin/time -l target/release/heft-cli scan "$RUNNER_TEMP/heft-benchmark" --json > "scan-$run.json" 2>> benchmark.txt
-          done
+          scripts/benchmark-scan.sh --million | tee -a benchmark.txt
           cat benchmark.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: million-file-results
-          path: |
-            benchmark.txt
-            scan-*.json
+          path: benchmark.txt
