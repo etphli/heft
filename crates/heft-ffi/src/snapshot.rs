@@ -1,17 +1,22 @@
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use heft_core::layout;
-use heft_core::scan::{NodeKind, NodeSort, NodeSummary as CoreNode, ScanTree};
+use heft_core::layout::{self, HeightMetric};
+use heft_core::scan::{
+    NodeKind, NodeSort, NodeSummary as CoreNode, ScanOptions, ScanTree, rescan_start,
+};
 
+use crate::recommendations::Recommendations;
+use crate::scan::{RustScanControl, wait_for_scan};
 use crate::{BridgeError, LayoutBuffer, NodeSummary, Recommendation, RuleSummary};
 
 #[derive(uniffi::Object)]
 pub struct RustSnapshot {
-    pub(crate) tree: ScanTree,
-    pub(crate) unreadable_count: u64,
-    pub(crate) disabled_rules: Vec<String>,
-    pub(crate) ignored_paths: Vec<String>,
+    tree: Arc<ScanTree>,
+    unreadable_count: u64,
+    recommendations: Recommendations,
 }
 
 #[uniffi::export]
@@ -30,27 +35,37 @@ impl RustSnapshot {
     }
 
     pub fn rule_errors(&self) -> Vec<String> {
-        vec![format!(
-            "The recommendation engine is unavailable. {} rules disabled, {} paths ignored.",
-            self.disabled_rules.len(),
-            self.ignored_paths.len()
-        )]
+        self.recommendations.rule_errors()
     }
 
     pub fn rules(&self) -> Result<Vec<RuleSummary>, BridgeError> {
-        Err(BridgeError::failure("Rules are unavailable."))
+        Ok(self.recommendations.rules(&self.tree))
     }
 
     pub fn recommendations(&self) -> Result<Vec<Recommendation>, BridgeError> {
-        Err(BridgeError::failure("Recommendations are unavailable."))
+        Ok(self.recommendations.items(&self.tree))
     }
 
     pub fn revalidate(&self, id: u64, extra_confirmed: bool) -> Result<(), BridgeError> {
-        Err(BridgeError::failure(
-            "Cleanup safety checks are unavailable.",
-        ))
+        self.recommendations.revalidate(id, extra_confirmed)
     }
 
+    pub fn rescan(
+        &self,
+        paths: Vec<String>,
+        control: Arc<RustScanControl>,
+    ) -> Result<Arc<RustSnapshot>, BridgeError> {
+        control.check()?;
+        let paths = paths.into_iter().map(PathBuf::from).collect();
+        let handle = rescan_start(self.tree.clone(), paths, ScanOptions::default())
+            .map_err(BridgeError::failure)?;
+        let tree = wait_for_scan(handle, &control, None)?;
+        let snapshot = Self::new(tree, self.recommendations.refreshed());
+        control.check()?;
+        Ok(Arc::new(snapshot))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn layout(
         &self,
         node_id: u32,
@@ -58,9 +73,20 @@ impl RustSnapshot {
         height: f32,
         max_boxes: u32,
         minimum_pixel_area: f32,
+        height_metric: String,
+        growth: HashMap<String, u64>,
     ) -> Result<LayoutBuffer, BridgeError> {
-        self.require_node(node_id)?;
-        let boxes = layout::layout(
+        let mut path = self
+            .tree
+            .node_path(node_id)
+            .ok_or_else(|| missing_node(node_id))?;
+        let metric = match height_metric.as_str() {
+            "age" => None,
+            "count" => Some(HeightMetric::FileCount),
+            "growth" => Some(HeightMetric::Growth(&growth)),
+            _ => return Err(BridgeError::failure("Unknown treemap height metric.")),
+        };
+        let mut boxes = layout::layout(
             &self.tree,
             node_id,
             width,
@@ -68,6 +94,10 @@ impl RustSnapshot {
             max_boxes,
             minimum_pixel_area,
         );
+        if let Some(metric) = metric {
+            layout::apply_height_metric(&self.tree, &mut boxes, metric);
+        }
+        let colors = self.recommendations.colors();
         let mut buffer = LayoutBuffer {
             geometry: Vec::with_capacity(boxes.len() * 20),
             colors: Vec::with_capacity(boxes.len() * 4),
@@ -83,9 +113,13 @@ impl RustSnapshot {
             ] {
                 buffer.geometry.extend_from_slice(&value.to_le_bytes());
             }
-            buffer
-                .colors
-                .extend_from_slice(&region.category.to_le_bytes());
+            let mut color = region.category;
+            if let Some((colors, name)) = colors.zip(self.tree.node_name(region.node_id)) {
+                path.push(name);
+                color = colors.get(&path).copied().unwrap_or(color);
+                path.pop();
+            }
+            buffer.colors.extend_from_slice(&color.to_le_bytes());
             buffer
                 .node_ids
                 .extend_from_slice(&region.node_id.to_le_bytes());
@@ -155,10 +189,20 @@ impl RustSnapshot {
 }
 
 impl RustSnapshot {
+    pub(crate) fn new(tree: ScanTree, recommendations: Recommendations) -> Self {
+        let unreadable_count = tree
+            .node_ids()
+            .filter(|&id| tree.node_status(id).is_some_and(|status| status.is_error()))
+            .count() as u64;
+        Self {
+            tree: Arc::new(tree),
+            unreadable_count,
+            recommendations,
+        }
+    }
+
     fn require_node(&self, id: u32) -> Result<CoreNode, BridgeError> {
-        self.tree
-            .node(id)
-            .ok_or_else(|| BridgeError::failure(format_args!("Node {id} is not in this scan.")))
+        self.tree.node(id).ok_or_else(|| missing_node(id))
     }
 
     fn summary(&self, node: CoreNode) -> NodeSummary {
@@ -177,4 +221,8 @@ impl RustSnapshot {
             is_dataless: node.is_dataless,
         }
     }
+}
+
+fn missing_node(id: u32) -> BridgeError {
+    BridgeError::failure(format_args!("Node {id} is not in this scan."))
 }

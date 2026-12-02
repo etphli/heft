@@ -1,7 +1,7 @@
-use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::{cmp::Ordering, collections::HashMap};
 use std::{
     hash::{BuildHasher, RandomState},
     io,
@@ -10,7 +10,7 @@ use std::{
 use hashbrown::HashTable;
 use serde::Serialize;
 
-use super::DATA_VOLUME;
+use super::{DATA_VOLUME, darwin::Identity};
 
 /// A node's index in one scan. IDs are valid only for that snapshot.
 pub type NodeId = u32;
@@ -84,6 +84,7 @@ const PACKAGE: u8 = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Entry {
+    pub identity: Option<Identity>,
     pub kind: NodeKind,
     pub status: NodeStatus,
     pub alloc_bytes: u64,
@@ -109,6 +110,25 @@ struct Node {
 }
 
 const _: () = assert!(size_of::<Node>() <= 48);
+
+#[derive(Clone, Copy)]
+pub(super) struct LinkData {
+    alloc_bytes: u64,
+    apparent_bytes: u64,
+    mtime: i64,
+    dataless: bool,
+}
+
+impl From<Entry> for LinkData {
+    fn from(entry: Entry) -> Self {
+        Self {
+            alloc_bytes: entry.alloc_bytes,
+            apparent_bytes: entry.apparent_bytes,
+            mtime: entry.mtime,
+            dataless: entry.dataless,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Stats {
@@ -212,8 +232,14 @@ impl TreeBuilder {
             self.tree
                 .root_paths
                 .push(root_path.expect("root has a path"));
+            self.tree
+                .root_devices
+                .push(entry.identity.map(|identity| identity.device));
             NO_NODE
         };
+        self.tree
+            .inodes
+            .push(entry.identity.map_or(0, |identity| identity.inode));
         self.tree.nodes.push(Node {
             alloc: entry.alloc_bytes,
             apparent: entry.apparent_bytes,
@@ -232,6 +258,27 @@ impl TreeBuilder {
 
     pub fn record_error(&mut self, id: NodeId, status: NodeStatus) {
         self.tree.nodes[id as usize].status = status;
+    }
+
+    pub fn observe_link(&mut self, identity: Identity, entry: Entry) -> bool {
+        use std::collections::hash_map::Entry as Slot;
+        match self.tree.links.entry(identity) {
+            Slot::Occupied(_) => false,
+            Slot::Vacant(slot) => {
+                slot.insert(entry.into());
+                true
+            }
+        }
+    }
+
+    pub fn apply_link(&mut self, id: NodeId, identity: Identity, data: LinkData, linked: bool) {
+        self.tree.links.insert(identity, data);
+        let node = &mut self.tree.nodes[id as usize];
+        node.alloc = if linked { 0 } else { data.alloc_bytes };
+        node.apparent = data.apparent_bytes;
+        node.mtime = data.mtime;
+        node.flags &= !(LINKED | DATALESS);
+        node.flags |= (u8::from(linked) * LINKED) | (u8::from(data.dataless) * DATALESS);
     }
 
     pub fn finish(mut self) -> ScanTree {
@@ -285,10 +332,13 @@ fn is_package(name: &OsStr) -> bool {
 #[derive(Default)]
 pub struct ScanTree {
     nodes: Vec<Node>,
+    inodes: Vec<u64>,
+    pub(super) links: HashMap<Identity, LinkData>,
     directories: Vec<Stats>,
     names: Names,
     roots: Vec<NodeId>,
     root_paths: Vec<PathBuf>,
+    root_devices: Vec<Option<libc::dev_t>>,
 }
 
 impl ScanTree {
@@ -360,6 +410,44 @@ impl ScanTree {
             is_dataless: node.flags & DATALESS != 0,
             is_package: node.flags & PACKAGE != 0,
         })
+    }
+
+    pub(super) fn node_parent(&self, id: NodeId) -> Option<NodeId> {
+        let parent = self.nodes[id as usize].parent;
+        (parent != NO_NODE).then_some(parent)
+    }
+
+    pub(super) fn owning_device(&self, mut id: NodeId) -> Option<libc::dev_t> {
+        while let Some(parent) = self.node_parent(id) {
+            id = parent;
+        }
+        let root = self.roots.binary_search(&id).ok()?;
+        self.root_devices[root]
+    }
+
+    pub(super) fn own_entry(&self, id: NodeId, device: Option<libc::dev_t>) -> Entry {
+        let node = &self.nodes[id as usize];
+        let inode = self.inodes[id as usize];
+        let identity = device
+            .filter(|_| inode != 0)
+            .map(|device| Identity { inode, device });
+        let child_size = self.child_ids(id).fold((0_u64, 0_u64), |sizes, child| {
+            let child = &self.nodes[child as usize];
+            (
+                sizes.0.saturating_add(child.alloc),
+                sizes.1.saturating_add(child.apparent),
+            )
+        });
+        Entry {
+            identity,
+            kind: node.kind,
+            status: node.status,
+            alloc_bytes: node.alloc.saturating_sub(child_size.0),
+            apparent_bytes: node.apparent.saturating_sub(child_size.1),
+            mtime: node.mtime,
+            linked: node.flags & LINKED != 0,
+            dataless: node.flags & DATALESS != 0,
+        }
     }
 
     pub fn node_disk_path(&self, mut id: NodeId) -> Option<PathBuf> {

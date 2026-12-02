@@ -5,8 +5,10 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use heft_core::scan::{ScanOptions, ScanTree, scan_cancel, scan_start};
+use heft_core::recommend::RecommendationOptions;
+use heft_core::scan::{ScanHandle, ScanOptions, ScanTree, scan_cancel, scan_start};
 
+use crate::recommendations::Recommendations;
 use crate::snapshot::RustSnapshot;
 use crate::{BridgeError, ScanProgress};
 
@@ -28,7 +30,7 @@ impl RustScanControl {
 }
 
 impl RustScanControl {
-    fn check(&self) -> Result<(), BridgeError> {
+    pub(crate) fn check(&self) -> Result<(), BridgeError> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err(BridgeError::Cancelled);
         }
@@ -49,45 +51,40 @@ pub fn rust_scan(
     control: Arc<RustScanControl>,
     progress: Box<dyn RustProgress>,
 ) -> Result<Arc<RustSnapshot>, BridgeError> {
-    let tree = scan_tree(
-        roots.into_iter().map(PathBuf::from).collect(),
-        &control,
-        progress.as_ref(),
-    )?;
-    let unreadable_count = tree
-        .node_ids()
-        .filter(|&id| tree.node_status(id).is_some_and(|status| status.is_error()))
-        .count() as u64;
     control.check()?;
-    Ok(Arc::new(RustSnapshot {
-        tree,
-        unreadable_count,
-        disabled_rules,
-        ignored_paths,
-    }))
+    let roots = roots.into_iter().map(PathBuf::from).collect();
+    let handle = scan_start(roots, ScanOptions::default()).map_err(BridgeError::failure)?;
+    let tree = wait_for_scan(handle, &control, Some(progress.as_ref()))?;
+    let home = std::env::home_dir()
+        .ok_or_else(|| BridgeError::failure("Could not find the home directory."))?;
+    let mut options = RecommendationOptions::new(home);
+    options.ignored_paths = ignored_paths.into_iter().map(PathBuf::from).collect();
+    let snapshot = RustSnapshot::new(tree, Recommendations::new(options, disabled_rules));
+    control.check()?;
+    Ok(Arc::new(snapshot))
 }
 
-fn scan_tree(
-    roots: Vec<PathBuf>,
+pub(crate) fn wait_for_scan(
+    handle: ScanHandle,
     control: &RustScanControl,
-    progress: &dyn RustProgress,
+    progress: Option<&dyn RustProgress>,
 ) -> Result<ScanTree, BridgeError> {
-    control.check()?;
-    let handle = scan_start(roots, ScanOptions::default()).map_err(BridgeError::failure)?;
     let mut last_report = None;
     loop {
         let finished = handle.is_finished();
-        let sample = handle.progress();
-        let report = ScanProgress {
-            files_seen: sample.files_seen,
-            allocated_bytes: sample.allocated_bytes,
-            current_path: sample
-                .current_dir
-                .map_or_else(String::new, |path| path.to_string_lossy().into_owned()),
-        };
-        if last_report.as_ref() != Some(&report) {
-            last_report = Some(report.clone());
-            progress.report(report);
+        if let Some(progress) = progress {
+            let sample = handle.progress();
+            let report = ScanProgress {
+                files_seen: sample.files_seen,
+                allocated_bytes: sample.allocated_bytes,
+                current_path: sample
+                    .current_dir
+                    .map_or_else(String::new, |path| path.to_string_lossy().into_owned()),
+            };
+            if last_report.as_ref() != Some(&report) {
+                last_report = Some(report.clone());
+                progress.report(report);
+            }
         }
         if control.check().is_err() {
             scan_cancel(&handle);

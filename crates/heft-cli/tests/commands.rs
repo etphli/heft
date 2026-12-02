@@ -46,3 +46,39 @@ fn cleanup_verbs_are_not_available() {
         );
     }
 }
+
+#[test]
+fn recommendation_commands_return_read_only_rule_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("rust-project");
+    let target = project.join("target");
+    fs::create_dir_all(target.join("debug")).unwrap();
+    fs::write(project.join("Cargo.toml"), "[workspace]\n").unwrap();
+    let artifact = target.join("debug/artifact");
+    fs::write(&artifact, b"build output").unwrap();
+
+    let explain = cli()
+        .env("HOME", temp.path())
+        .arg("explain")
+        .arg(&target)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(explain.status.success());
+    let explain = serde_json::from_slice::<serde_json::Value>(&explain.stdout).unwrap();
+    assert_eq!(explain["matched_rule_id"], "rust-target");
+    assert!(!explain["reasons"].as_array().unwrap().is_empty());
+
+    let recommendations = cli()
+        .env("HOME", temp.path())
+        .arg("recommend")
+        .arg(&project)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(recommendations.status.success());
+    let recommendations =
+        serde_json::from_slice::<serde_json::Value>(&recommendations.stdout).unwrap();
+    assert_eq!(recommendations[0]["rule_id"], "rust-target");
+    assert_eq!(fs::read(artifact).unwrap(), b"build output");
+}

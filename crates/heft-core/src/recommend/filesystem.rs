@@ -379,6 +379,37 @@ pub(super) struct InstallerDigest {
     identity: FileIdentity,
 }
 
+pub(super) fn download_peers(candidate: &Path, downloads: &Path) -> io::Result<Vec<PathBuf>> {
+    let meta = checked_metadata(downloads)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut pending = vec![downloads.to_owned()];
+    let mut peers = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory)? {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Downloads inspection timed out.",
+                ));
+            }
+            let entry = entry?;
+            let path = entry.path();
+            let child = fs::symlink_metadata(&path)?;
+            if child.dev() != meta.dev() || protected_component(entry.file_name().as_bytes()) {
+                continue;
+            }
+            if child.is_dir() {
+                pending.push(path);
+            } else if child.is_file()
+                && Some(entry.file_name().as_os_str()) == candidate.file_name()
+            {
+                peers.push(path);
+            }
+        }
+    }
+    Ok(peers)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Duplicate {
     pub path: PathBuf,

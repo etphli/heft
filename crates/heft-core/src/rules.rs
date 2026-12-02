@@ -343,15 +343,14 @@ impl Rule {
         {
             return None;
         }
-        if m.dir_name.is_some() || !m.dir_names.is_empty() {
-            if !m
+        if (m.dir_name.is_some() || !m.dir_names.is_empty())
+            && !m
                 .dir_name
                 .iter()
                 .chain(&m.dir_names)
                 .any(|expected| OsStr::new(expected) == name)
-            {
-                return None;
-            }
+        {
+            return None;
         }
         if !m.home_paths.is_empty()
             && !m
@@ -410,10 +409,11 @@ impl Rule {
 
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
+        && name != "*"
+        && !name.strip_suffix('*').unwrap_or(name).contains('*')
         && !name.contains(['/', '\0'])
         && name != "."
         && name != ".."
-        && (name.ends_with('*') || !name.contains('*'))
 }
 
 fn valid_relative(path: &Path) -> bool {
@@ -438,9 +438,8 @@ fn bundle_id(name: &OsStr) -> bool {
 }
 
 fn sentinel_exists(base: &Path, name: &str) -> bool {
-    fn valid(meta: Metadata) -> bool {
-        meta.is_file() || meta.is_dir()
-    }
+    let requires_file = name == "Podfile" || name.contains('.') || name.ends_with('*');
+    let valid = |meta: Metadata| meta.is_file() || (!requires_file && meta.is_dir());
     if let Some(prefix) = name.strip_suffix('*') {
         fs::read_dir(base).is_ok_and(|entries| {
             entries.flatten().any(|entry| {

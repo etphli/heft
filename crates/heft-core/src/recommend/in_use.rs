@@ -1,9 +1,13 @@
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
 use super::{InUse, process};
+
+const PROJECT_COMMANDS: &str = "/^(cargo|ninja|node|bun|deno|rustc|python|java|gradle|xcode|code|cursor|zed|swift|clang|make)/i";
 
 pub(super) fn inspect(
     path: &Path,
@@ -11,6 +15,7 @@ pub(super) fn inspect(
     project: Option<&Path>,
 ) -> (InUse, Vec<String>) {
     let mut command = lsof();
+    command.arg("-Fpc0");
     if directory {
         command.arg("+D").arg(path);
     } else {
@@ -20,20 +25,12 @@ pub(super) fn inspect(
         Ok(processes) => processes,
         Err(reason) => return unknown(reason),
     };
-    if let Some(project) = project.filter(|project| *project != path) {
-        let candidates = match names(lsof().args(["-a", "-d", "cwd", "--"]).arg(project)) {
+    if let Some(project) = project.filter(|project| *project != path && processes.is_empty()) {
+        let candidates = match project_names(project) {
             Ok(processes) => processes,
             Err(reason) => return unknown(reason),
         };
-        processes.extend(candidates.into_iter().filter(|command| {
-            let command = command.to_ascii_lowercase();
-            [
-                "cargo", "ninja", "node", "bun", "deno", "rustc", "python", "java", "gradle",
-                "xcode", "code", "zed", "swift", "clang", "make",
-            ]
-            .iter()
-            .any(|owner| command.starts_with(owner))
-        }));
+        processes.extend(candidates);
     }
     if processes.is_empty() {
         (InUse::NotInUse, vec![])
@@ -50,7 +47,7 @@ pub(super) fn inspect(
 
 fn lsof() -> Command {
     let mut command = Command::new("/usr/sbin/lsof");
-    command.current_dir("/").args(["-nP", "-Fpc0"]);
+    command.current_dir("/").args(["-nP"]);
     command
 }
 
@@ -70,22 +67,47 @@ fn names(command: &mut Command) -> Result<BTreeSet<String>, String> {
     if !names.is_empty() {
         return Ok(names);
     }
-    // Apple's lsof exits 1 with no output when there are no matches.
-    if result.stdout.is_empty()
-        && result.stderr.is_empty()
-        && matches!(result.status.code(), Some(0 | 1))
-    {
-        Ok(names)
-    } else {
-        let detail: String = String::from_utf8_lossy(&result.stderr)
-            .lines()
-            .next()
-            .unwrap_or("Unexpected output.")
-            .chars()
-            .take(240)
-            .collect();
-        Err(detail)
+    lsof_status(&result)?;
+    Ok(names)
+}
+
+fn project_names(project: &Path) -> Result<BTreeSet<String>, String> {
+    let mut command = lsof();
+    command.args(["-Fpcn0", "-c", PROJECT_COMMANDS]);
+    let result =
+        process::run(&mut command, Duration::from_secs(6)).map_err(|err| err.to_string())?;
+    lsof_status(&result)?;
+    let mut names = BTreeSet::new();
+    let mut process = None;
+    for field in result.stdout.split(|byte| *byte == 0) {
+        let field = field.strip_prefix(b"\n").unwrap_or(field);
+        match field.split_first() {
+            Some((b'p', _)) => process = None,
+            Some((b'c', name)) => process = Some(name),
+            Some((b'n', path)) if Path::new(OsStr::from_bytes(path)).starts_with(project) => {
+                if let Some(name) = process {
+                    names.insert(String::from_utf8_lossy(name).into_owned());
+                }
+            }
+            _ => (),
+        }
     }
+    Ok(names)
+}
+
+fn lsof_status(result: &process::Output) -> Result<(), String> {
+    // Apple's lsof exits 1 with no output when there are no matches.
+    let no_matches = result.status.code() == Some(1) && result.stdout.is_empty();
+    if result.stderr.is_empty() && (result.status.success() || no_matches) {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&result.stderr)
+        .lines()
+        .next()
+        .unwrap_or("Unexpected output.")
+        .chars()
+        .take(240)
+        .collect())
 }
 
 fn unknown(reason: String) -> (InUse, Vec<String>) {

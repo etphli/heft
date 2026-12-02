@@ -136,7 +136,7 @@ fn roots_are_deduplicated_and_symlink_ancestors_are_rejected() {
     .unwrap();
     assert_eq!(tree.roots().len(), 1);
     assert_eq!(tree.len(), 4);
-    let tree = scan(&[link.clone()], options).unwrap();
+    let tree = scan(std::slice::from_ref(&link), options).unwrap();
     assert_eq!(tree.node(tree.roots()[0]).unwrap().kind, NodeKind::Symlink);
     assert_eq!(tree.len(), 1);
     let tree = scan(&[link.join("child")], options).unwrap();
@@ -163,4 +163,75 @@ fn scan_handle_returns_results_and_can_cancel() {
         handle.wait().err().unwrap().kind(),
         io::ErrorKind::Interrupted
     );
+}
+
+#[test]
+fn subtree_refresh_preserves_hard_links_and_leaves_other_directories_untouched() {
+    use std::sync::Arc;
+
+    use heft_core::scan::{rescan, rescan_start};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let archive = root.join("archive");
+    let staging = root.join("staging");
+    fs::create_dir(&archive).unwrap();
+    fs::create_dir(&staging).unwrap();
+    let original = archive.join("original");
+    let second = staging.join("copy");
+    fs::write(&original, b"before").unwrap();
+
+    let options = ScanOptions { threads: Some(2) };
+    let snapshot = Arc::new(scan(&[root.to_owned()], options).unwrap());
+    // This link did not exist, and the original had a link count of one when
+    // first indexed. A link-count-only index would charge it twice now.
+    fs::hard_link(&original, &second).unwrap();
+    fs::write(&second, vec![0x42; 12 * 1024]).unwrap();
+    fs::write(archive.join("outside-refresh"), b"still outside").unwrap();
+    let expected = fs::metadata(&second).unwrap().blocks() * 512;
+
+    let handle = rescan_start(
+        snapshot.clone(),
+        vec![second.clone(), staging.clone()],
+        options,
+    )
+    .unwrap();
+    let refreshed = handle.wait().unwrap();
+    let kept = refreshed.search_names("original", 1).pop().unwrap();
+    let added = refreshed.search_names("copy", 1).pop().unwrap();
+    assert_eq!(snapshot.search_names("copy", 1).len(), 0);
+    assert!(!kept.is_linked);
+    assert!(added.is_linked);
+    assert_eq!(kept.apparent_bytes, 12 * 1024);
+    assert_eq!(kept.alloc_bytes, expected);
+    assert_eq!(
+        refreshed.node_alloc_bytes(refreshed.roots()[0]),
+        Some(expected)
+    );
+    assert!(refreshed.search_names("outside-refresh", 1).is_empty());
+
+    fs::remove_file(&original).unwrap();
+    let refreshed = rescan(&refreshed, &[original], options).unwrap();
+    assert!(refreshed.search_names("original", 1).is_empty());
+    let last_link = refreshed.search_names("copy", 1).pop().unwrap();
+    assert!(!last_link.is_linked);
+    assert_eq!(last_link.alloc_bytes, expected);
+    let full_scan = scan(&[root.to_owned()], options).unwrap();
+    assert_eq!(
+        refreshed.node_alloc_bytes(refreshed.roots()[0]),
+        full_scan.node_alloc_bytes(full_scan.roots()[0])
+    );
+
+    fs::remove_file(second).unwrap();
+    fs::remove_dir(&staging).unwrap();
+    let refreshed = rescan(&refreshed, &[staging], options).unwrap();
+    assert!(refreshed.search_names("staging", 1).is_empty());
+    let error = rescan(
+        &refreshed,
+        &[Path::new("/Applications").to_owned()],
+        options,
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 }

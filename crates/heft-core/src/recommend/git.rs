@@ -67,13 +67,15 @@ impl Inspector {
             Ok(false) => {}
             Err(error) => return unknown(Some(root), error),
         }
+        let mut ignore_path = OsString::from("./");
+        ignore_path.push(relative);
         let ignored = match git(
             &root,
             [
                 OsStr::new("check-ignore"),
                 OsStr::new("-q"),
                 OsStr::new("--"),
-                relative.as_os_str(),
+                ignore_path.as_os_str(),
             ],
         ) {
             Ok(output) if output.status.success() => true,
@@ -209,6 +211,11 @@ fn repository(root: &Path) -> Result<Repository, String> {
     }
     let mut signature = Sha256::new();
     signature.update(directory.as_os_str().as_bytes());
+    let head = git(root, ["rev-parse", "--verify", "--quiet", "HEAD"])?;
+    if !head.stderr.is_empty() || !matches!(head.status.code(), Some(0 | 1)) {
+        return Err(output_error(&head));
+    }
+    signature.update(&head.stdout);
     let mut activity = 0;
     for name in ["HEAD", "index", "logs/HEAD"] {
         match fs::symlink_metadata(directory.join(name)) {

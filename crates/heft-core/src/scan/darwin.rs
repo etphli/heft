@@ -17,8 +17,8 @@ use libc::{
 
 use super::NodeKind;
 
-// sys/stat.h calls this SF_DATALESS on macOS.
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
+// sys/stat.h calls this SF_DATALESS on macOS.
 const DATALESS: u32 = 0x4000_0000;
 const FIRMLINK: u32 = 0x0080_0000;
 const DIR_OPEN_FLAGS: i32 =
@@ -148,6 +148,46 @@ pub(super) fn root_metadata(path: &Path) -> io::Result<Metadata> {
         metadata_at(open_dir(parent)?.as_fd(), name)
     } else {
         fd_metadata(open_dir(path)?.as_fd())
+    }
+}
+
+// sys/resource.h. Set the thread policy even if the embedding app opts
+// into materialization globally.
+const MATERIALIZE_DATALESS: i32 = 3;
+const THREAD_SCOPE: i32 = 1;
+const MATERIALIZE_OFF: i32 = 1;
+
+unsafe extern "C" {
+    fn getiopolicy_np(iotype: i32, scope: i32) -> i32;
+    fn setiopolicy_np(iotype: i32, scope: i32, policy: i32) -> i32;
+}
+
+pub(super) fn disable_materialization() -> io::Result<()> {
+    // Both constants are defined by sys/resource.h for this syscall.
+    if unsafe { setiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE, MATERIALIZE_OFF) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub(super) struct MaterializationGuard(i32);
+
+impl MaterializationGuard {
+    pub fn new() -> io::Result<Self> {
+        // The arguments select the calling thread's dataless-file policy.
+        let original = unsafe { getiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE) };
+        if original < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        disable_materialization()?;
+        Ok(Self(original))
+    }
+}
+
+impl Drop for MaterializationGuard {
+    fn drop(&mut self) {
+        // The policy was read from this thread before the scan.
+        unsafe { setiopolicy_np(MATERIALIZE_DATALESS, THREAD_SCOPE, self.0) };
     }
 }
 

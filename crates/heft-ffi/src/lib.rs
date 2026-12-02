@@ -1,3 +1,4 @@
+mod recommendations;
 mod records;
 mod scan;
 mod snapshot;

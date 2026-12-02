@@ -346,7 +346,29 @@ pub fn explain_path(path: &Path, rules: &RuleSet, options: &RecommendationOption
     let path = filesystem::absolute_path(path).unwrap_or_else(|_| path.to_owned());
     let protection = Protection::new(options);
     let mut git = git::Inspector::default();
-    let assessment = assess(&path, rules, &protection, options, &mut git, None, None);
+    let duplicate = if protection.in_downloads(&path)
+        && path.file_name().is_some_and(|name| {
+            rules
+                .enabled()
+                .any(|rule| rule.needs_duplicate() && rule.possible_file(name))
+        }) {
+        filesystem::download_peers(&path, &options.home.join("Downloads"))
+            .ok()
+            .and_then(|peers| {
+                duplicates(peers.iter().map(PathBuf::as_path), rules, &protection).remove(&path)
+            })
+    } else {
+        None
+    };
+    let assessment = assess(
+        &path,
+        rules,
+        &protection,
+        options,
+        &mut git,
+        duplicate.as_ref(),
+        None,
+    );
     let recommendation = assessment.candidate.map(|(item, _)| item);
     Explanation {
         path,
@@ -557,13 +579,18 @@ fn assess(
     }
     reasons.extend(git_evidence.details);
     last_activity = last_activity.max(git_evidence.activity);
-    let project = git_evidence.root.as_deref().or_else(|| {
-        (rule.git_scope != GitScope::None)
-            .then(|| path.parent())
-            .flatten()
-    });
-    if let Some(project) = project.filter(|_| !locked) {
-        match filesystem::project_activity(project, path, rules, &options.home) {
+    let local_project = (rule.git_scope != GitScope::None)
+        .then(|| path.parent())
+        .flatten();
+    let git_project = git_evidence.root.as_deref();
+    let project = git_project.or(local_project);
+    for activity_root in project.into_iter().chain(
+        local_project.filter(|root| project != Some(*root) && rule.git_scope == GitScope::Project),
+    ) {
+        if locked {
+            break;
+        }
+        match filesystem::project_activity(activity_root, path, rules, &options.home) {
             Ok(activity) => last_activity = last_activity.max(activity),
             Err(error) => {
                 reasons.push(format!("Project activity could not be verified. {error}"));
@@ -678,4 +705,26 @@ fn score(bytes: u64, staleness: f64, confidence: Confidence, cost: RebuildCost) 
         RebuildCost::Manual => 2.0,
     };
     bytes as f64 * staleness * confidence / penalty
+}
+
+#[cfg(test)]
+mod scoring_tests {
+    use super::*;
+
+    #[test]
+    fn idle_ramp_and_rebuild_penalties() {
+        let day = 86_400;
+        assert_eq!(staleness_factor(7 * day - 1, 0, 7), 0.0);
+        assert_eq!(staleness_factor(7 * day, 0, 7), 1.0);
+        assert_eq!(staleness_factor(14 * day, 0, 7), 2.0);
+        assert_eq!(staleness_factor(100 * day, 0, 7), 4.0);
+        assert!(
+            score(10_000, 2.0, Confidence::High, RebuildCost::Minutes)
+                > score(10_000, 2.0, Confidence::High, RebuildCost::Hours)
+        );
+        assert!(
+            score(10_000, 2.0, Confidence::Medium, RebuildCost::Minutes)
+                > score(10_000, 2.0, Confidence::Low, RebuildCost::Minutes)
+        );
+    }
 }

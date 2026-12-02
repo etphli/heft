@@ -1,13 +1,15 @@
 //! Read-only macOS directory enumeration and immutable tree queries.
 
 mod darwin;
+mod refresh;
 mod tree;
 
+pub use refresh::{rescan, rescan_start};
 pub use tree::{NodeId, NodeKind, NodeSort, NodeStatus, NodeSummary, ScanTree};
 
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     io,
     os::fd::AsFd,
@@ -26,7 +28,8 @@ const DATA_VOLUME: &str = "/System/Volumes/Data";
 const MAX_THREADS: usize = 64;
 
 thread_local! {
-    static BUFFER: RefCell<Box<[u8]>> = RefCell::new(vec![0; 64 * 1024].into_boxed_slice());
+    static WORKER_BUFFER: io::Result<RefCell<Box<[u8]>>> = darwin::disable_materialization()
+        .map(|()| RefCell::new(vec![0; 64 * 1024].into_boxed_slice()));
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -80,11 +83,17 @@ impl Drop for ScanHandle {
 }
 
 pub fn scan_start(roots: Vec<PathBuf>, options: ScanOptions) -> io::Result<ScanHandle> {
+    spawn_scan(move |control| run_scan(&roots, options, control, &HashMap::new()))
+}
+
+fn spawn_scan(
+    work: impl FnOnce(&Control) -> io::Result<ScanTree> + Send + 'static,
+) -> io::Result<ScanHandle> {
     let control = Arc::new(Control::default());
     let worker_control = control.clone();
     let worker = std::thread::Builder::new()
         .name("heft-scan".into())
-        .spawn(move || run_scan(&roots, options, &worker_control))?;
+        .spawn(move || work(&worker_control))?;
     Ok(ScanHandle {
         control,
         worker: Some(worker),
@@ -96,7 +105,7 @@ pub fn scan_cancel(handle: &ScanHandle) {
 }
 
 pub fn scan(roots: &[PathBuf], options: ScanOptions) -> io::Result<ScanTree> {
-    run_scan(roots, options, &Control::default())
+    run_scan(roots, options, &Control::default(), &HashMap::new())
 }
 
 pub fn default_roots() -> Vec<PathBuf> {
@@ -112,8 +121,12 @@ pub fn default_roots() -> Vec<PathBuf> {
 struct State {
     builder: TreeBuilder,
     directories: HashSet<Identity>,
-    hard_links: HashSet<Identity>,
     error: Option<io::Error>,
+}
+
+struct Root {
+    path: PathBuf,
+    expected_device: Option<libc::dev_t>,
 }
 
 struct Job {
@@ -128,7 +141,7 @@ impl State {
         parent: Option<&Job>,
         name: &OsStr,
         metadata: Result<Metadata, (NodeKind, io::Error)>,
-        root_path: Option<PathBuf>,
+        root: Option<Root>,
         progress: &mut ScanProgress,
     ) -> io::Result<Option<Job>> {
         let mut identity = None;
@@ -138,9 +151,11 @@ impl State {
                     metadata.mount_point
                         || metadata.is_firmlink()
                         || parent.identity.device != metadata.identity.device
-                });
+                }) || root
+                    .as_ref()
+                    .and_then(|root| root.expected_device)
+                    .is_some_and(|device| device != metadata.identity.device);
                 let mut status = NodeStatus::Complete;
-                let mut linked = false;
                 let dataless = metadata.is_dataless();
                 if mount {
                     status = NodeStatus::MountSkipped;
@@ -150,14 +165,12 @@ impl State {
                     } else {
                         status = NodeStatus::DuplicateDirectory;
                     }
-                } else if metadata.kind == NodeKind::File && metadata.links > 1 {
-                    linked = !self.hard_links.insert(metadata.identity);
                 }
                 let count_alloc = status == NodeStatus::Complete
                     && metadata.kind != NodeKind::Symlink
-                    && !linked
                     && !dataless;
-                Entry {
+                let mut entry = Entry {
+                    identity: (status == NodeStatus::Complete).then_some(metadata.identity),
                     kind: metadata.kind,
                     status,
                     mtime: metadata.mtime,
@@ -169,11 +182,22 @@ impl State {
                     } else {
                         0
                     },
-                    linked,
+                    linked: false,
                     dataless,
+                };
+                if status == NodeStatus::Complete
+                    && metadata.kind == NodeKind::File
+                    && metadata.links > 1
+                {
+                    entry.linked = !self.builder.observe_link(metadata.identity, entry);
+                    if entry.linked {
+                        entry.alloc_bytes = 0;
+                    }
                 }
+                entry
             }
             Err((kind, error)) => Entry {
+                identity: None,
                 kind,
                 status: NodeStatus::from_error(&error),
                 mtime: 0,
@@ -185,11 +209,14 @@ impl State {
         };
         let path = identity.map(|_| match parent {
             Some(parent) => parent.path.join(name),
-            None => root_path.as_ref().unwrap().clone(),
+            None => root.as_ref().unwrap().path.clone(),
         });
-        let id = self
-            .builder
-            .push(parent.map(|parent| parent.parent), name, entry, root_path)?;
+        let id = self.builder.push(
+            parent.map(|parent| parent.parent),
+            name,
+            entry,
+            root.map(|root| root.path),
+        )?;
         progress.entries_seen += 1;
         progress.files_seen += u64::from(entry.kind == NodeKind::File);
         progress.allocated_bytes = progress.allocated_bytes.saturating_add(entry.alloc_bytes);
@@ -201,7 +228,14 @@ impl State {
     }
 }
 
-fn run_scan(roots: &[PathBuf], options: ScanOptions, control: &Control) -> io::Result<ScanTree> {
+fn run_scan(
+    roots: &[PathBuf],
+    options: ScanOptions,
+    control: &Control,
+    expected_devices: &HashMap<PathBuf, libc::dev_t>,
+) -> io::Result<ScanTree> {
+    check_cancelled(control)?;
+    let _materialization = darwin::MaterializationGuard::new()?;
     let threads = options
         .threads
         .unwrap_or_else(|| darwin::performance_threads().min(MAX_THREADS));
@@ -252,7 +286,17 @@ fn run_scan(roots: &[PathBuf], options: ScanOptions, control: &Control) -> io::R
         let root_name = display.file_name().unwrap_or(display.as_os_str());
         let metadata = metadata.map_err(|error| (NodeKind::Directory, error));
         let mut progress = control.progress.lock().unwrap();
-        jobs.extend(state.add(None, root_name, metadata, Some(path), &mut progress)?);
+        let expected_device = expected_devices.get(&path).copied();
+        jobs.extend(state.add(
+            None,
+            root_name,
+            metadata,
+            Some(Root {
+                path,
+                expected_device,
+            }),
+            &mut progress,
+        )?);
         selected.push((display, available));
     }
 
@@ -271,10 +315,17 @@ fn run_scan(roots: &[PathBuf], options: ScanOptions, control: &Control) -> io::R
     if let Some(error) = state.error {
         return Err(error);
     }
+    check_cancelled(control)?;
+    let tree = state.builder.finish();
+    check_cancelled(control)?;
+    Ok(tree)
+}
+
+fn check_cancelled(control: &Control) -> io::Result<()> {
     if control.cancelled.load(Ordering::Relaxed) {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "scan cancelled"));
     }
-    Ok(state.builder.finish())
+    Ok(())
 }
 
 fn normalize_root(path: &Path) -> io::Result<PathBuf> {
@@ -324,14 +375,17 @@ fn walk_directory<'scope>(
     state: &'scope Mutex<State>,
     control: &'scope Control,
 ) -> io::Result<()> {
-    let fd = darwin::open_dir(&job.path)?;
-    let opened = darwin::fd_metadata(fd.as_fd())?;
-    if opened.identity != job.identity || opened.is_dataless() {
-        return Err(io::Error::other("directory changed during scan"));
-    }
-    control.progress.lock().unwrap().current_dir = Some(display_path(&job.path));
-    BUFFER.with(|slot| {
-        let mut buffer = slot.borrow_mut();
+    WORKER_BUFFER.with(|slot| {
+        let mut buffer = slot
+            .as_ref()
+            .map_err(|error| io::Error::new(error.kind(), error.to_string()))?
+            .borrow_mut();
+        let fd = darwin::open_dir(&job.path)?;
+        let opened = darwin::fd_metadata(fd.as_fd())?;
+        if opened.identity != job.identity || opened.is_dataless() {
+            return Err(io::Error::other("directory changed during scan"));
+        }
+        control.progress.lock().unwrap().current_dir = Some(display_path(&job.path));
         while !control.cancelled.load(Ordering::Relaxed) {
             let batch = darwin::read_batch(fd.as_fd(), &mut buffer)?;
             if batch.is_empty() {
@@ -386,7 +440,10 @@ mod tests {
                 None,
                 OsStr::new("test-root"),
                 Ok(metadata(1, 7, 0)),
-                Some("/test-root".into()),
+                Some(Root {
+                    path: "/test-root".into(),
+                    expected_device: None,
+                }),
                 &mut progress,
             )
             .unwrap()
