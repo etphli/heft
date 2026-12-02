@@ -10,8 +10,10 @@
 		024650E75D4F4DA0265D06EE /* HeftModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C246D7B93A23FACD962F1CC4 /* HeftModel.swift */; };
 		14B8E17CE0349FF54248461D /* CleanupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BAD89FB17D6783E451D7942 /* CleanupView.swift */; };
 		2016ED101C08CE8E64AFFAD8 /* Paths.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11676BC99023131E66216447 /* Paths.swift */; };
+		26EBD3B69237A6080185632C /* TimeMachine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58DABD62FC82FEBA34413517 /* TimeMachine.swift */; };
 		292F6E9E7CB8DE57683061E3 /* Ledger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50E863ADB0517D77E7E9CE76 /* Ledger.swift */; };
 		52B890FC6EAC1F1A58367D4B /* HeftMap in Frameworks */ = {isa = PBXBuildFile; productRef = 82E9FD2247E5F9D4D4F46435 /* HeftMap */; };
+		5F97DF1B87D426BDB48B9900 /* Heft.icns in Resources */ = {isa = PBXBuildFile; fileRef = 64CE8DB5BE6379F1A3184A3B /* Heft.icns */; };
 		75D784860F308A500B55D266 /* HeftApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27F45172FB9B1A99F3755828 /* HeftApp.swift */; };
 		8F0CE10013CA48A00B2C223E /* FixtureCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8790B146FC1F82117D754FE /* FixtureCore.swift */; };
 		90184BDA8FD5C3C5EC8D0FAE /* HeftMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 744ABCA3D99F1CC10E8CA0F9 /* HeftMenu.swift */; };
@@ -35,6 +37,8 @@
 		2C90B309244C9D27D163057B /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
 		4DB40E1DDA762E5CAE7EF06C /* HeftWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeftWindow.swift; sourceTree = "<group>"; };
 		50E863ADB0517D77E7E9CE76 /* Ledger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Ledger.swift; sourceTree = "<group>"; };
+		58DABD62FC82FEBA34413517 /* TimeMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeMachine.swift; sourceTree = "<group>"; };
+		64CE8DB5BE6379F1A3184A3B /* Heft.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Heft.icns; sourceTree = "<group>"; };
 		744ABCA3D99F1CC10E8CA0F9 /* HeftMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeftMenu.swift; sourceTree = "<group>"; };
 		771528041F6DD55E5CCF8BE8 /* MapBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapBrowser.swift; sourceTree = "<group>"; };
 		85C5C0468A71D6C7340A4B1F /* Volume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Volume.swift; sourceTree = "<group>"; };
@@ -66,6 +70,7 @@
 			isa = PBXGroup;
 			children = (
 				DC57B6DD40C2C0C67C1DB3E1 /* Heft */,
+				B353F7A390CF2E215284C253 /* heft */,
 				D4709D29EF0E38A5360C4278 /* Packages */,
 				59EE2380815BFBA772AC72B3 /* Products */,
 			);
@@ -91,6 +96,23 @@
 				8C1943B62857DEF050699AB6 /* Heft.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		9FE99B59089F9209E58A8A8E /* assets */ = {
+			isa = PBXGroup;
+			children = (
+				64CE8DB5BE6379F1A3184A3B /* Heft.icns */,
+			);
+			path = assets;
+			sourceTree = "<group>";
+		};
+		B353F7A390CF2E215284C253 /* heft */ = {
+			isa = PBXGroup;
+			children = (
+				9FE99B59089F9209E58A8A8E /* assets */,
+			);
+			name = heft;
+			path = ..;
 			sourceTree = "<group>";
 		};
 		D4709D29EF0E38A5360C4278 /* Packages */ = {
@@ -121,6 +143,7 @@
 				AE0E3553E86FA0B982863CF3 /* HeftWorker.swift */,
 				50E863ADB0517D77E7E9CE76 /* Ledger.swift */,
 				11676BC99023131E66216447 /* Paths.swift */,
+				58DABD62FC82FEBA34413517 /* TimeMachine.swift */,
 				CAF769A0A5DDB1C3F8E1F2D1 /* TrashService.swift */,
 				85C5C0468A71D6C7340A4B1F /* Volume.swift */,
 			);
@@ -135,6 +158,7 @@
 			buildConfigurationList = 4031A4068D230D2BBB8669A8 /* Build configuration list for PBXNativeTarget "Heft" */;
 			buildPhases = (
 				E8B51DB87CC376D1D18EA364 /* Sources */,
+				DB16D80D9C8C4FF04AC0085F /* Resources */,
 				15FF5A21B56B7338EA2998BD /* Frameworks */,
 			);
 			buildRules = (
@@ -187,6 +211,17 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		DB16D80D9C8C4FF04AC0085F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5F97DF1B87D426BDB48B9900 /* Heft.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		E8B51DB87CC376D1D18EA364 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -206,6 +241,7 @@
 				B64EA904092CE5EC9C35F9E8 /* MapBrowser.swift in Sources */,
 				2016ED101C08CE8E64AFFAD8 /* Paths.swift in Sources */,
 				D7032F91550FAFBA4E8CF222 /* RuleView.swift in Sources */,
+				26EBD3B69237A6080185632C /* TimeMachine.swift in Sources */,
 				BFF81B1BBFDD66AD6877DEB4 /* TrashService.swift in Sources */,
 				AF8AB68FCF53867E7F0CAB6D /* Volume.swift in Sources */,
 			);
@@ -224,6 +260,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleIconFile = Heft.icns;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -247,6 +284,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleIconFile = Heft.icns;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

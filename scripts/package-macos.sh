@@ -11,21 +11,12 @@ bin=$(swift build --package-path app -c release --show-bin-path)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/image/Heft.app"
-mkdir -p "$bundle/Contents/"{MacOS,Resources} "$stage/Heft.iconset" dist
+mkdir -p "$bundle/Contents/"{MacOS,Resources} dist
 install -m 755 "$bin/Heft" "$bundle/Contents/MacOS/Heft"
 for resource in "$bin"/*.bundle; do
     [[ -d $resource ]] && ditto "$resource" "$bundle/Contents/Resources/$(basename "$resource")"
 done
-sips -s format png assets/icon.svg --out "$stage/icon.png" >/dev/null
-for points in 16 32 128 256 512; do
-    for scale in 1 2; do
-        suffix=""
-        if [[ $scale == 2 ]]; then suffix="@2x"; fi
-        pixels=$((points * scale))
-        sips -z "$pixels" "$pixels" "$stage/icon.png" --out "$stage/Heft.iconset/icon_${points}x${points}${suffix}.png" >/dev/null
-    done
-done
-iconutil -c icns "$stage/Heft.iconset" -o "$bundle/Contents/Resources/Heft.icns"
+cp assets/Heft.icns "$bundle/Contents/Resources/"
 sed "s/@VERSION@/$version/g" packaging/Info.plist > "$bundle/Contents/Info.plist"
 plutil -lint "$bundle/Contents/Info.plist"
 cp LICENSE* "$bundle/Contents/Resources/"

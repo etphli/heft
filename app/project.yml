@@ -22,6 +22,8 @@ targets:
       - Heft/HeftModel.swift
       - Heft/Services
       - Heft/Views
+      - path: ../assets/Heft.icns
+        buildPhase: resources
     dependencies:
       - package: HeftKit
       - package: HeftMap
@@ -36,6 +38,7 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         SWIFT_VERSION: "5.0"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HEFT_MAP"
+        INFOPLIST_KEY_CFBundleIconFile: Heft.icns
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
 
 schemes:
