@@ -1,0 +1,46 @@
+name: Preview website
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/site.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Stage the public website
+        run: |
+          test -s site/index.html
+          mkdir -p "$RUNNER_TEMP/heft-site"
+          rsync -a --exclude '/tools/' --exclude '.DS_Store' site/ "$RUNNER_TEMP/heft-site/"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/heft-site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Verify the public page and films
+        env:
+          SITE_URL: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          set -eu
+          cd site
+          for asset in index.html icon.svg media/*; do
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+              "${SITE_URL%/}/$asset?revision=$GITHUB_SHA" --output "$RUNNER_TEMP/heft-public-file"
+            cmp "$asset" "$RUNNER_TEMP/heft-public-file"
+          done

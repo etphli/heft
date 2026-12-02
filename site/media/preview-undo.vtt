@@ -1,0 +1,27 @@
+WEBVTT
+
+1
+00:00:02.600 --> 00:00:06.800
+Heft spots a Rust build folder
+projects/indexer/target is build output that cargo build can recreate. Heft recommends it, nothing more.
+
+2
+00:00:07.200 --> 00:00:13.000
+You choose each item
+In the app’s small fixture workspace the same folder holds 524 KB. You tick each item; locked items cannot be ticked.
+
+3
+00:00:13.200 --> 00:00:17.400
+Preview before anything moves
+The sheet lists every selected path. Heft checks each item again, then moves it to Trash.
+
+4
+00:00:17.600 --> 00:00:21.800
+Undo puts it back
+Heft restores the 524 KB from Trash and reports how free space changed on the whole volume.
+
+5
+00:00:22.000 --> 00:00:26.200
+Or empty it when you are sure
+Emptying is its own step and covers only items Heft moved. Other disk activity also moves the reading.
+
