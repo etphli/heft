@@ -113,25 +113,28 @@ private struct VolumeHeader: View {
 
     var body: some View {
         HStack(spacing: 24) {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(fixture ? "Fixture workspace" : "Data volume")
                         .font(.headline)
+                    if let volume {
+                        Text("\(min(1, max(0, 1 - Double(volume.free) / Double(volume.total))).formatted(.percent.precision(.fractionLength(0)))) used")
+                            .font(.caption.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(HeftColor.accent)
+                    }
                     if let scannedAt {
-                        Text("Scanned \(scannedAt, style: .relative) ago")
+                        Text("Scanned at \(scannedAt.formatted(date: .omitted, time: .shortened))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
                 if let volume {
                     let used = min(max(0, volume.total - volume.free), volume.total)
-                    Gauge(value: Double(used), in: 0...Double(volume.total)) {
-                        Text("Volume used")
-                    }
-                    .gaugeStyle(.linearCapacity)
-                    .tint(HeftColor.accent)
-                    .labelsHidden()
-                    .accessibilityValue("\(Int(100 * Double(used) / Double(volume.total))) percent used")
+                    ProgressView(value: Double(used), total: Double(volume.total))
+                        .progressViewStyle(.linear)
+                        .tint(HeftColor.accent)
+                        .frame(maxWidth: 300)
+                        .accessibilityLabel("Volume used")
                 }
             }
             Spacer(minLength: 0)

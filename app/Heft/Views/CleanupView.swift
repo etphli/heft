@@ -7,6 +7,7 @@ struct CleanupView: View {
     @Bindable var model: HeftModel
     @State private var sortBy = SortBy.ranked
     @State private var expanded = Set<UInt64>()
+    @State private var emptyPreview: EmptyTrashPreview?
 
     private enum SortBy: String, CaseIterable {
         case ranked = "Ranked"
@@ -61,6 +62,12 @@ struct CleanupView: View {
             footer
         }
         .sheet(item: $model.preview) { PreviewSheet(model: model, request: $0) }
+        .sheet(item: $emptyPreview) { request in
+            EmptyTrashSheet(request: request) {
+                emptyPreview = nil
+                model.act(.empty, on: request.items)
+            }
+        }
     }
 
     private var recommendationList: some View {
@@ -107,8 +114,10 @@ struct CleanupView: View {
                     .labelsHidden()
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(URL(fileURLWithPath: item.path).lastPathComponent).fontWeight(.medium)
-                    Text(item.path).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary)
+                    Text(reviewPath(item.path.split(separator: "/").suffix(2).joined(separator: " / ")))
+                        .fontWeight(.medium)
+                    Text(model.listPath(item.path)).lineLimit(1).truncationMode(.middle)
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 10) {
                         Text("\(item.confidence.capitalized) confidence")
                         Text(item.git)
@@ -133,6 +142,7 @@ struct CleanupView: View {
                 else { expanded.remove(item.id) }
             })) {
                 VStack(alignment: .leading, spacing: 6) {
+                    Text(reviewPath(item.path)).textSelection(.enabled)
                     Text(item.ruleID).font(.system(.caption, design: .monospaced))
                     ForEach(Array(item.reasons.enumerated()), id: \.offset) { _, reason in Text(reason) }
                     if !item.rebuildHint.isEmpty {
@@ -163,7 +173,12 @@ struct CleanupView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            if model.entries.contains(where: { $0.state == .trashed }) {
+            if !recentlyMoved.isEmpty {
+                Button("Undo") { model.act(.restore, on: recentlyMoved) }
+                    .disabled(model.scanning || model.changingFiles)
+                Button("Empty Trash…") { emptyPreview = .init(items: recentlyMoved) }
+                    .disabled(model.scanning || model.changingFiles)
+            } else if model.entries.contains(where: { $0.state == .trashed }) {
                 Button("Review Trash…") { model.tab = .history }
             }
             Button("Preview…", action: model.presentPreview)
@@ -172,6 +187,11 @@ struct CleanupView: View {
         }
         .padding(.horizontal, 22).padding(.vertical, 12)
         .background(HeftColor.panel)
+    }
+
+    private var recentlyMoved: [LedgerItem] {
+        guard model.report?.title == "Move to Trash" else { return [] }
+        return model.report?.results.compactMap(\.item) ?? []
     }
 }
 
@@ -238,9 +258,12 @@ struct CleanupResultView: View {
             }
             if let difference = report.freeSpaceDelta {
                 let symbol = difference >= 0 ? "+" : "−"
-                Text("Measured free-space change \(symbol)\(sizeLabel(difference.magnitude)). Other volume activity can affect the reading.")
+                Text("Measured free-space change \(symbol)\(sizeLabel(difference.magnitude)). APFS clones, snapshots, and other disk activity can affect the reading.")
             } else if report.title != "Move to Trash", !successful.isEmpty {
                 Text("A free-space change could not be measured for this batch.")
+            }
+            if let estimate = report.reclaimEstimate, !successful.isEmpty {
+                Text("The reviewed estimate was up to \(sizeLabel(estimate)).").foregroundStyle(.secondary)
             }
             DisclosureGroup("\(successful.count) completed, \(failures) skipped or failed", isExpanded: $details) {
                 ScrollView {

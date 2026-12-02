@@ -51,6 +51,8 @@ final class HeftModel {
     private(set) var volume: VolumeReading?
     private(set) var snapshot: HeftSnapshot?
     private(set) var recommendations: [Recommendation] = []
+    private(set) var recommendationRevision: UInt64 = 0
+    private(set) var matchedRules: [String: String] = [:]
     private(set) var rules: [RuleSummary] = []
     private(set) var progress: ScanProgress?
     private(set) var scannedAt: Date?
@@ -115,6 +117,7 @@ final class HeftModel {
         lowSpacePercent = min(30, max(0, preferences.object(forKey: "lowSpacePercent") as? Int ?? 8))
         if let saved = preferences.data(forKey: "lowSpaceGate"),
            let gate = try? JSONDecoder().decode(LowSpaceGate.self, from: saved) { lowSpaceGate = gate }
+        notificationService = LowSpaceNotifications { [weak self] path in self?.showCleanup(path) }
         #endif
     }
 
@@ -122,7 +125,9 @@ final class HeftModel {
     var pendingCandidates: [TrashCandidate] {
         recommendations.filter { selected.contains($0.id) && $0.state != .locked }.map { item in
             var conditions: [String] = []
-            if item.state == .needsExtraConfirm { conditions.append("Extra confirmation required") }
+            if item.state == .needsExtraConfirm {
+                conditions.append("Rebuild: \(item.rebuildCost.lowercased()). \(item.confidence.capitalized) confidence. Git: \(item.git).")
+            }
             if item.identity.device != volume?.device {
                 conditions.append("A move involving another volume may copy the item")
             }
@@ -136,7 +141,6 @@ final class HeftModel {
         guard !hasStarted else { return }
         hasStarted = true
         if !fixture {
-            notificationService = LowSpaceNotifications { [weak self] path in self?.showCleanup(path) }
             loginStatus = SMAppService.mainApp.status
         }
         await sampleVolume()
@@ -209,6 +213,8 @@ final class HeftModel {
                 }.value
                 guard !cancelRequested else { return }
                 recommendations = indexedItems.0
+                matchedRules = Dictionary(recommendations.map { ($0.path, $0.ruleID) }, uniquingKeysWith: { first, _ in first })
+                recommendationRevision &+= 1
                 rules = indexedItems.1
                 if let path = requestedCleanupPath {
                     highlightedPath = recommendations.contains(where: { $0.path == path }) ? path : nil
@@ -319,6 +325,18 @@ final class HeftModel {
         updateWatcher(for: [])
     }
 
+    func listPath(_ path: String) -> String {
+        let root = roots.filter { SafePath.within(path, $0) }.max { $0.count < $1.count }
+        let home = NSHomeDirectory()
+        func abbreviate(_ value: String) -> String {
+            SafePath.within(value, home) ? "~" + String(value.dropFirst(home.count)) : value
+        }
+        guard let root else { return reviewPath(abbreviate(path)) }
+        let suffix = path.dropFirst(root.count).drop(while: { $0 == "/" })
+        let base = fixture ? "Workspace" : root == home ? "~" : (root as NSString).lastPathComponent
+        return reviewPath(suffix.isEmpty ? base : base + (base == "/" ? "" : "/") + suffix)
+    }
+
     func checkPermissions() {
         #if !HEFT_FIXTURE
         let rawPath = "/Library/Application Support/com.apple.TCC"
@@ -340,6 +358,7 @@ final class HeftModel {
         selected = []
         highlightedPath = nil
         recommendations = []
+        matchedRules = [:]
         preview = nil
     }
 
@@ -454,7 +473,9 @@ final class HeftModel {
         let dataPath = worker.dataDirectory.path
         let dataPrefix = "/System/Volumes/Data"
         for path in changed {
-            let path = SafePath.within(path, dataPrefix) ? String(path.dropFirst(dataPrefix.count)) : path
+            let path = path == dataPrefix ? "/" : path.hasPrefix(dataPrefix + "/")
+                ? String(path.dropFirst(dataPrefix.count))
+                : path
             guard watchedRoots.contains(where: { SafePath.within(path, $0) }),
                   !SafePath.within(path, dataPath) else { continue }
             dirtyPaths.insert(path)

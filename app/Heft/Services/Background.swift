@@ -27,7 +27,7 @@ struct LowSpaceGate: Codable {
 final class LowSpaceNotifications: NSObject, UNUserNotificationCenterDelegate {
     static let identifier = "heft-low-space"
     static let category = "heft-low-space-actions"
-    static let pathKey = "recommendationPath"
+    nonisolated static let pathKey = "recommendationPath"
     private let open: @MainActor @Sendable (String?) -> Void
 
     init(open: @escaping @MainActor @Sendable (String?) -> Void) {
@@ -45,6 +45,12 @@ final class LowSpaceNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func post(volume: VolumeReading, path: String?) async throws {
+        try await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: Self.identifier, content: Self.content(volume: volume, path: path), trigger: nil)
+        )
+    }
+
+    static func content(volume: VolumeReading, path: String?) -> UNNotificationContent {
         let notification = UNMutableNotificationContent()
         notification.title = "Disk space is low"
         notification.body = "Free now: " + sizeLabel(UInt64(clamping: volume.free))
@@ -53,16 +59,14 @@ final class LowSpaceNotifications: NSObject, UNUserNotificationCenterDelegate {
             notification.body += ". Top suggestion: " + URL(fileURLWithPath: path).lastPathComponent
             notification.userInfo = [Self.pathKey: path]
         }
-        try await UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: Self.identifier, content: notification, trigger: nil)
-        )
+        return notification
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
-        let path = response.notification.request.content.userInfo["recommendationPath"] as? String
+        let path = response.notification.request.content.userInfo[Self.pathKey] as? String
         await open(path)
     }
 

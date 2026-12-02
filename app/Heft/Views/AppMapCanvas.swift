@@ -19,9 +19,12 @@ enum MapHeight: String, CaseIterable, Identifiable {
 struct AppMapCanvas: View {
     let snapshot: HeftSnapshot
     let focus: NodeSummary
+    let displayPath: String
     let flat: Bool
     let heightMetric: MapHeight
     let growth: [DirectoryGrowth]
+    let recommendationRevision: UInt64
+    let matchedRules: [String: String]
     @Binding var selection: UInt32?
     let emphasized: Set<UInt32>
     let navigateUp: () -> Void
@@ -32,6 +35,7 @@ struct AppMapCanvas: View {
     @State private var previousFocus: NodeSummary?
     @State private var previousSnapshot: ObjectIdentifier?
     @State private var failure: String?
+    @State private var showLegend = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -40,7 +44,8 @@ struct AppMapCanvas: View {
                     let request = Request(snapshot: ObjectIdentifier(snapshot), focus: focus.id,
                                           width: Int(proxy.size.width.rounded() / 8) * 8,
                                           height: Int(proxy.size.height.rounded() / 8) * 8,
-                                          metric: heightMetric, growth: heightMetric == .growth ? growth : [])
+                                          metric: heightMetric, growth: heightMetric == .growth ? growth : [],
+                                          recommendationRevision: recommendationRevision)
                     ZStack {
                         HeftMapCanvas(controller: controller)
                         if let failure {
@@ -58,11 +63,15 @@ struct AppMapCanvas: View {
                                        description: Text("Use the folder list to browse this scan."))
             }
             HStack {
-                Text(focus.path).lineLimit(1).truncationMode(.middle)
+                Text(displayPath).lineLimit(1).truncationMode(.middle)
+                Spacer()
                 if !flat && heightMetric == .growth && growth.isEmpty {
-                    Spacer()
                     Text("No measured growth yet")
                 }
+                Button("Map Key", systemImage: "list.bullet.rectangle") { showLegend.toggle() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .popover(isPresented: $showLegend) { HeftMapLegend().padding(14) }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -77,6 +86,7 @@ struct AppMapCanvas: View {
         let height: Int
         let metric: MapHeight
         let growth: [DirectoryGrowth]
+        let recommendationRevision: UInt64
     }
 
     private func load(_ request: Request) async {
@@ -102,6 +112,10 @@ struct AppMapCanvas: View {
             let (layout, labels) = loaded
             let parentSize = focus.allocatedBytes
             let transition = transition(to: layout, snapshotID: request.snapshot)
+            let matchedRules = matchedRules
+            let selection = $selection
+            let activate = activate
+            let action = action
             controller.labelProvider = { id in
                 if id == MapLayout.otherNodeID {
                     return MapNodeLabel(title: "Other items", detail: "Grouped by the current zoom level")
@@ -110,15 +124,16 @@ struct AppMapCanvas: View {
                 let share = parentSize > 0
                     ? (Double(node.allocatedBytes) / Double(parentSize)).formatted(.percent.precision(.fractionLength(1)))
                     : "0%"
-                let detail = "\(sizeLabel(node.allocatedBytes)) allocated, \(share) of current folder"
-                return MapNodeLabel(title: node.name, detail: detail,
+                let size = "\(sizeLabel(node.allocatedBytes)) allocated, \(share) of current folder"
+                let detail = matchedRules[node.path].map { size + "\nRule " + $0 } ?? size
+                return MapNodeLabel(title: reviewPath(node.path), detail: detail,
                                     accessibilityDescription: "\(node.path), \(detail)")
             }
             controller.onNavigateUp = navigateUp
             controller.onActivate = { hit in
                 if let node = labels[hit.nodeID] ?? (try? snapshot.node(id: hit.nodeID)) { activate(node) }
             }
-            controller.onSelectionChange = { selection = $0?.nodeID }
+            controller.onSelectionChange = { selection.wrappedValue = $0?.nodeID }
             controller.onContextAction = { choice, hit in
                 if let node = labels[hit.nodeID] ?? (try? snapshot.node(id: hit.nodeID)) { action(choice, node) }
             }

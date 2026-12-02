@@ -3,7 +3,8 @@ import SwiftUI
 
 struct HistoryView: View {
     let model: HeftModel
-    @State private var confirmation: EmptyPreview?
+    @State private var confirmation: EmptyTrashPreview?
+    @State private var localSnapshots: [String] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,6 +25,11 @@ struct HistoryView: View {
                         Text("Heft needs two volume readings to draw the chart.").foregroundStyle(.secondary)
                     } else {
                         capacityChart
+                    }
+                    if !localSnapshots.isEmpty {
+                        DisclosureGroup("Time Machine snapshots may delay reclaimed space") {
+                            ForEach(localSnapshots, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                        }
                     }
                 }
                 Section("Folder growth since the previous scan") {
@@ -55,9 +61,12 @@ struct HistoryView: View {
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
         }
-        .task { await model.refreshHistory() }
+        .task {
+            await model.refreshHistory()
+            if !model.fixture { localSnapshots = await TimeMachine.localSnapshots() }
+        }
         .sheet(item: $confirmation) { request in
-            EmptySheet(request: request) {
+            EmptyTrashSheet(request: request) {
                 confirmation = nil
                 model.act(.empty, on: request.items)
             }
@@ -137,43 +146,43 @@ struct HistoryView: View {
         let date: Date
         let items: [LedgerItem]
     }
+}
 
-    private struct EmptyPreview: Identifiable {
-        let id = UUID()
-        let items: [LedgerItem]
-    }
+struct EmptyTrashPreview: Identifiable {
+    let id = UUID()
+    let items: [LedgerItem]
+}
 
-    private struct EmptySheet: View {
-        let request: EmptyPreview
-        let onConfirm: () -> Void
-        @Environment(\.dismiss) private var dismiss
+struct EmptyTrashSheet: View {
+    let request: EmptyTrashPreview
+    let onConfirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
 
-        var body: some View {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Permanently empty these items?").font(.title2.bold())
-                Text("Heft will permanently remove the selected files and folders in this list. This action cannot be undone.")
-                    .foregroundStyle(.secondary)
-                List(request.items) { item in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(reviewPath(item.originalPath)).textSelection(.enabled)
-                        if let path = item.trashPath {
-                            Text(reviewPath(path)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text("\(sizeLabel(item.allocatedBytes)) allocated").foregroundStyle(.secondary)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Permanently empty these items?").font(.title2.bold())
+            Text("Heft will permanently remove the selected files and folders in this list. This action cannot be undone.")
+                .foregroundStyle(.secondary)
+            List(request.items) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(reviewPath(item.originalPath)).textSelection(.enabled)
+                    if let path = item.trashPath {
+                        Text(reviewPath(path)).font(.caption).foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 5)
+                    Text("\(sizeLabel(item.allocatedBytes)) allocated").foregroundStyle(.secondary)
                 }
-                HStack {
-                    Text("\(sizeLabel(totalBytes(request.items.map(\.allocatedBytes)))) allocated")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button("Empty Selected Items", role: .destructive, action: onConfirm)
-                        .buttonStyle(.borderedProminent).tint(.red)
-                }
+                .padding(.vertical, 5)
             }
-            .padding(22)
-            .frame(width: 660, height: 355)
+            HStack {
+                Text("\(sizeLabel(totalBytes(request.items.map(\.allocatedBytes)))) allocated")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Empty Selected Items", role: .destructive, action: onConfirm)
+                    .buttonStyle(.borderedProminent).tint(.red)
+            }
         }
+        .padding(22)
+        .frame(width: 660, height: 355)
     }
 }

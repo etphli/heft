@@ -26,6 +26,7 @@ struct LedgerItem: Codable, Identifiable, Sendable {
     var trashPath: String?
     var trashedIdentity: PathIdentity?
     var restoredPath: String?
+    var reclaimEstimate: UInt64?
     var state: LedgerState = .moving
 }
 

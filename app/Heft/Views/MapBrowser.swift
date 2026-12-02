@@ -76,8 +76,11 @@ struct MapBrowser: View {
                     if let snapshot = model.snapshot, let focus = levels.last ?? snapshot.roots.first,
                        explorerLayout != .list {
                         HSplitView {
-                            AppMapCanvas(snapshot: snapshot, focus: focus, flat: explorerLayout == .flat,
+                            AppMapCanvas(snapshot: snapshot, focus: focus, displayPath: model.listPath(focus.path),
+                                         flat: explorerLayout == .flat,
                                          heightMetric: heightMetric, growth: model.history.growth,
+                                         recommendationRevision: model.recommendationRevision,
+                                         matchedRules: model.matchedRules,
                                          selection: $selection,
                                          emphasized: search.isEmpty ? [] : Set(rows.map(\.id)),
                                          navigateUp: goUp,
@@ -152,7 +155,7 @@ struct MapBrowser: View {
                                 } else if node.isDataless {
                                     Text("In cloud").font(.caption).foregroundStyle(.secondary)
                                 } else if !search.isEmpty {
-                                    Text(node.path).lineLimit(1).truncationMode(.middle)
+                                    Text(model.listPath(node.path)).lineLimit(1).truncationMode(.middle)
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }

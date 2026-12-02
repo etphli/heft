@@ -24,7 +24,7 @@ struct CleanupReport: Sendable {
     let title: String
     let results: [CleanupResult]
     var freeSpaceDelta: Int64?
-    var measuredOn: String?
+    var reclaimEstimate: UInt64?
 }
 
 struct TrashService {
@@ -72,6 +72,12 @@ struct TrashService {
                 let source = URL(fileURLWithPath: candidate.path)
                 let trash = try trashDirectory(for: source)
                 try SafePath.checkParents(trash.appendingPathComponent("item").path)
+                guard try PathIdentity.read(trash.path).device == identity.device else {
+                    throw OperationError("Heft could not verify a Trash folder on this volume.")
+                }
+                guard !SafePath.within(source.path, trash.path), !SafePath.within(trash.path, source.path) else {
+                    throw OperationError("This path overlaps the Trash. Use the separate Empty Trash action.")
+                }
                 var entry = LedgerItem(batch: batch, date: .now, originalPath: candidate.path,
                                        allocatedBytes: candidate.bytes, ruleID: candidate.ruleID,
                                        originalIdentity: identity)
@@ -83,16 +89,7 @@ struct TrashService {
                     guard try PathIdentity.read(candidate.path) == identity else {
                         throw OperationError("The item changed during the safety check.")
                     }
-                    let result: URL?
-                    if fixtureTrash != nil {
-                        let destination = trash.appendingPathComponent(entry.id.uuidString)
-                        try SafePath.renameExclusively(candidate.path, to: destination.path)
-                        result = destination
-                    } else {
-                        var resultingURL: NSURL?
-                        try FileManager.default.trashItem(at: source, resultingItemURL: &resultingURL)
-                        result = resultingURL as URL?
-                    }
+                    let result = try moveToTrash(source, in: trash, recordID: entry.id)
                     moved = true
                     guard let result, SafePath.parent(of: result.path) == trash.path else {
                         throw OperationError("The move returned an unverified Trash location. Check the item in Finder.")
@@ -104,6 +101,7 @@ struct TrashService {
                     }
                     entry.trashPath = result.path
                     entry.trashedIdentity = trashedIdentity
+                    entry.reclaimEstimate = candidate.estimate
                     entry.state = .trashed
                     try ledger.save(entry)
                     return .init(path: candidate.path, message: "Moved to Trash", item: entry)
@@ -136,12 +134,18 @@ struct TrashService {
                 entry.restoredPath = destination
                 try ledger.save(entry)
                 do {
+                    try verifyTrashIdentity(entry, at: source.path)
                     try SafePath.renameExclusively(source.path, to: destination)
-                } catch let error as POSIXError where error.code == .EEXIST || error.code == .ENOTEMPTY {
-                    entry.state = .trashed
-                    entry.restoredPath = nil
-                    try ledger.save(entry)
-                    throw OperationError("The original path is occupied. Choose Restore Alongside to keep both.")
+                } catch {
+                    if (try? PathIdentity.read(source.path)) == entry.trashedIdentity {
+                        entry.state = .trashed
+                        entry.restoredPath = nil
+                        try ledger.save(entry)
+                    }
+                    if let error = error as? POSIXError, error.code == .EEXIST || error.code == .ENOTEMPTY {
+                        throw OperationError("The original path is occupied. Choose Restore Alongside to keep both.")
+                    }
+                    throw error
                 }
                 entry.state = .restored
                 return alongside ? "Restored alongside the existing item" : "Restored"
@@ -154,6 +158,7 @@ struct TrashService {
             runRecordedAction(id) { entry, source in
                 entry.state = .emptying
                 try ledger.save(entry)
+                try verifyTrashIdentity(entry, at: source.path)
                 try FileManager.default.removeItem(at: source)
                 entry.state = .emptied
                 return "Emptied from Trash"
@@ -170,7 +175,7 @@ struct TrashService {
                 throw OperationError("The ledger entry is unavailable.")
             }
             path = entry.originalPath
-            guard entry.state == .trashed, let trashPath = entry.trashPath, let expected = entry.trashedIdentity else {
+            guard entry.state == .trashed, let trashPath = entry.trashPath else {
                 throw OperationError("This item is no longer available to restore or empty.")
             }
             let source = URL(fileURLWithPath: trashPath)
@@ -178,10 +183,7 @@ struct TrashService {
             guard SafePath.parent(of: trashPath) == trash.path else {
                 throw OperationError("This location is no longer a verified Trash folder.")
             }
-            try SafePath.checkParents(trashPath)
-            guard try PathIdentity.read(trashPath) == expected else {
-                throw OperationError("The Trash path no longer refers to the recorded item.")
-            }
+            try verifyTrashIdentity(entry, at: trashPath)
             let message = try perform(&entry, source)
             try ledger.save(entry)
             return .init(path: path, message: message, item: entry)
@@ -190,12 +192,32 @@ struct TrashService {
         }
     }
 
+    private func verifyTrashIdentity(_ item: LedgerItem, at path: String) throws {
+        try SafePath.checkParents(path)
+        guard let expected = item.trashedIdentity, try PathIdentity.read(path) == expected else {
+            throw OperationError("The Trash path no longer refers to the recorded item.")
+        }
+    }
+
+    private func moveToTrash(_ source: URL, in trash: URL, recordID: UUID) throws -> URL? {
+        #if HEFT_FIXTURE
+        if fixtureTrash != nil {
+            let destination = trash.appendingPathComponent(recordID.uuidString)
+            try SafePath.renameExclusively(source.path, to: destination.path)
+            return destination
+        }
+        #endif
+        var resultingURL: NSURL?
+        try FileManager.default.trashItem(at: source, resultingItemURL: &resultingURL)
+        return resultingURL as URL?
+    }
+
     private func trashDirectory(for source: URL) throws -> URL {
         #if HEFT_FIXTURE
         if let fixtureTrash { return fixtureTrash }
         #endif
         return try FileManager.default.url(for: .trashDirectory, in: .userDomainMask,
-                                           appropriateFor: source, create: false).resolvingSymlinksInPath()
+                                           appropriateFor: source, create: false)
     }
 
     private func alongsidePath(_ path: String) throws -> String {

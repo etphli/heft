@@ -9,6 +9,13 @@ struct HeftApp: App {
             HeftWindow(model: model)
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 790, minHeight: 530)
+                #if HEFT_FIXTURE
+                .background {
+                    if ProcessInfo.processInfo.arguments.contains("--measure-menu-idle") {
+                        FixtureWindowCloser()
+                    }
+                }
+                #endif
         }
         .defaultSize(width: 1080, height: 700)
         .windowToolbarStyle(.unified)
@@ -32,3 +39,28 @@ struct HeftApp: App {
         }
     }
 }
+
+#if HEFT_FIXTURE
+private struct FixtureWindowCloser: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { WindowProbe() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class WindowProbe: NSView {
+        private var scheduled = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, !scheduled else { return }
+            scheduled = true
+            Task { @MainActor [weak window] in
+                do { try await Task.sleep(for: .seconds(5)) }
+                catch { return }
+                guard let window else { return }
+                window.close()
+                print("Heft fixture window visible: \(window.isVisible)")
+                fflush(stdout)
+            }
+        }
+    }
+}
+#endif

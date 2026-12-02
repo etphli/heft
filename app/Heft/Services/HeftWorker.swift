@@ -4,7 +4,7 @@ import HeftKit
 #endif
 
 actor HeftWorker {
-    let dataDirectory: URL
+    nonisolated let dataDirectory: URL
     let volumePath: String
     let fixtureTrash: URL?
     private var database: Ledger?
@@ -30,7 +30,15 @@ actor HeftWorker {
     }
 
     func readVolume(record: Bool) throws -> VolumeReading {
-        let volume = try VolumeReading.read(at: volumePath)
+        let live = try VolumeReading.read(at: volumePath)
+        #if HEFT_FIXTURE
+        let volume = fixtureTrash == nil ? live : VolumeReading(
+            date: live.date, total: 256_000_000_000, free: 20_000_000_000,
+            important: 31_000_000_000, device: live.device
+        )
+        #else
+        let volume = live
+        #endif
         if record { try ledger().save(volume) }
         return volume
     }
@@ -66,8 +74,12 @@ actor HeftWorker {
         case .empty: service.empty(entries.map(\.id))
         }
         var report = CleanupReport(title: action.title, results: results)
+        if action == .empty {
+            report.reclaimEstimate = totalBytes(results.compactMap { result in
+                result.item.map { $0.reclaimEstimate ?? $0.allocatedBytes }
+            })
+        }
         if results.contains(where: \.succeeded), let measureAt, let before {
-            report.measuredOn = SafePath.parent(of: measureAt)
             for attempt in 0...pollCount {
                 if attempt > 0 {
                     do { try await Task.sleep(for: .seconds(1)) }
