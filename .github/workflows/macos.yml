@@ -72,4 +72,13 @@ jobs:
       - name: Publish verified macOS image
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          cat > "$RUNNER_TEMP/release.md" <<'EOF'
+          Explore disk usage on an Apple Silicon Mac with the 3D map, flat treemap and searchable list. Preview cleanup suggestions before moving anything to Trash. History lets you restore an item or review it again before permanently emptying it.
+
+          Download the disk image and its matching SHA-256 file. Verify the checksum, open the image and drag Heft into Applications. Heft targets macOS 14 or later. This build uses ad-hoc signing and has no Apple notarization.
+
+          [Installation and first scan](https://github.com/etphli/heft/blob/main/docs/install.md) · [Watch the two product films](https://etphli.github.io/heft/)
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Heft ${GITHUB_REF_NAME#v} for macOS" --notes-file "$RUNNER_TEMP/release.md" --generate-notes
