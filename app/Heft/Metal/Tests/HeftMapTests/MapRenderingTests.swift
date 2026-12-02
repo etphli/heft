@@ -173,8 +173,13 @@ struct MapRenderingTests {
 
         let actual = Self.pixels(image)
         // Not blank: many distinct colours.
-        let distinct = Set(stride(from: 0, to: actual.count, by: 4 * 97).map {
-            UInt32(actual[$0]) << 16 | UInt32(actual[$0 + 1]) << 8 | UInt32(actual[$0 + 2]) })
+        var distinct = Set<UInt32>()
+        for offset in stride(from: 0, to: actual.count, by: 4 * 97) {
+            let red = UInt32(actual[offset]) << 16
+            let green = UInt32(actual[offset + 1]) << 8
+            let blue = UInt32(actual[offset + 2])
+            distinct.insert(red | green | blue)
+        }
         #expect(distinct.count > 20)
 
         let refURL = Self.snapshotDirectory.appendingPathComponent("\(name).png")

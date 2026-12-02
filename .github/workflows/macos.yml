@@ -22,6 +22,8 @@ jobs:
           scripts/package-macos.sh "$version"
       - name: Verify Swift bridge against the packaged core
         run: swift test --package-path app/HeftKit
+      - name: Verify the app with the production Rust scanner
+        run: swift test --package-path app
       - name: Test cleanup and history on disposable fixtures
         env:
           HEFT_FIXTURE_BUILD: "1"
