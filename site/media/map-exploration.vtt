@@ -7,8 +7,8 @@ Each block is a file or folder. Its footprint is the space it takes on disk.
 
 2
 00:00:08.400 --> 00:00:13.600
-A 21.47 GB build folder
-worktrees/observatory/t3-e7ef5687/build. Amber stripes mark items that need extra confirmation or are locked.
+Into a 21.47 GB build folder
+The outlined block is the folder, and the path bar shows where it lives. Amber stripes mark items that need extra confirmation or are locked.
 
 3
 00:00:13.800 --> 00:00:18.400

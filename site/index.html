@@ -12,9 +12,6 @@
 <meta property="og:type" content="website">
 <meta property="og:image" content="media/map-exploration.jpg">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root {
   --black: #000;
@@ -30,8 +27,10 @@
   --system: #56637a;
   --cloud: #a9b8f0;
   --unreadable: #3a404c;
-  --sans: "Geist", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
-  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* System type only: on a Mac this is SF Pro and SF Mono, the same faces as the app
+     and the films. No web font is downloaded. */
+  --sans: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --wrap: 1120px;
   --gutter: clamp(16px, 4vw, 40px);
 }
@@ -72,7 +71,7 @@ a:hover { text-decoration-color: var(--ink); }
 
 /* Hero */
 .hero { padding-top: clamp(56px, 10vw, 112px); padding-bottom: 40px; }
-.hero h1 { margin: 0; max-width: 14ch; font-weight: 600; font-size: clamp(44px, 7.6vw, 92px); line-height: .98; letter-spacing: -.045em; }
+.hero h1 { margin: 0; max-width: 14ch; font-weight: 600; font-size: clamp(44px, 7.6vw, 92px); line-height: 1; letter-spacing: -.035em; }
 .hero .lede { margin: 28px 0 0; max-width: 58ch; color: var(--muted); font-size: clamp(17px, 1.6vw, 20px); line-height: 1.55; }
 .hero .lede strong { color: var(--ink); font-weight: 500; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 36px; }
@@ -209,14 +208,14 @@ footer a { color: var(--muted); }
         </video>
       </div>
       <figcaption>
-        <span id="film-map-desc"><b>Map exploration.</b> Orbit a developer workspace, open a 21 GB build folder, then compare sizes in flat view.</span>
-        <span>25 seconds, no sound. Synthetic fixture data.</span>
+        <span id="film-map-desc"><b>Map exploration.</b> Orbit a developer workspace, zoom into a 21 GB build folder marked with an outline and its path, then compare sizes in flat view.</span>
+        <span>25 seconds, no sound. Drawn by Heft’s map renderer from a synthetic 68 GB layout.</span>
       </figcaption>
       <details class="transcript">
         <summary>Read the on-screen captions</summary>
         <ol>
           <li>Your disk as a city of folders. Each block is a file or folder. Its footprint is the space it takes on disk.</li>
-          <li>A 21.47 GB build folder in worktrees/observatory/t3-e7ef5687/build. Amber stripes mark items that need extra confirmation or are locked.</li>
+          <li>Into a 21.47 GB build folder. The outlined block is the folder, and the path bar shows where it lives: Workspace › worktrees › observatory › t3-e7ef5687 › build. Amber stripes mark items that need extra confirmation or are locked.</li>
           <li>Mint blocks match a cleanup rule: 17.61 GB of caches and build folders that tools can rebuild. Heft only recommends them.</li>
           <li>Flat view for side-by-side sizes. Switch between 3D and flat at any time. Patterns keep categories readable without color.</li>
         </ol>
@@ -253,16 +252,17 @@ footer a { color: var(--muted); }
             </video>
           </div>
           <figcaption>
-            <span id="film-undo-desc"><b>Preview and undo.</b> From a recommendation on the map to the app’s cleanup list, preview and restore.</span>
-            <span>25 seconds, no sound. Fixture workspace. The temporary fixture folder in the preview path is shown as a tag.</span>
+            <span id="film-undo-desc"><b>Preview and undo.</b> From a recommendation on the map to the app’s cleanup list, the preview sheet, a restore and an empty.</span>
+            <span>30 seconds, no sound. The map uses the synthetic 68 GB layout. The app windows are native captures of a small fixture workspace, where the same folder holds 524 KB. The fixture’s temporary folder in the preview path is shown as a tag.</span>
           </figcaption>
           <details class="transcript">
             <summary>Read the on-screen captions</summary>
             <ol>
-              <li>Heft spots a Rust build folder. indexer/target is build output that cargo build can recreate. Heft recommends it, nothing more.</li>
-              <li>You choose each item. Recommendations show confidence, git state, open files and rebuild cost. Locked items stay locked.</li>
+              <li>Heft spots a Rust build folder. projects/indexer/target is build output that cargo build can recreate. Heft recommends it, nothing more.</li>
+              <li>You choose each item. In the app’s small fixture workspace the same folder holds 524 KB. You tick each item; locked items cannot be ticked.</li>
               <li>Preview before anything moves. The sheet lists every selected path. Heft checks each item again, then moves it to Trash.</li>
-              <li>Undo puts it back. The ledger restores items from Trash and reports the measured change in free space.</li>
+              <li>Undo puts it back. Heft restores the 524 KB from Trash and reports how free space changed on the whole volume.</li>
+              <li>Or empty it when you are sure. Emptying is its own step and covers only items Heft moved. Other disk activity also moves the reading.</li>
             </ol>
           </details>
         </figure>
@@ -271,8 +271,8 @@ footer a { color: var(--muted); }
             <li><h3>Find</h3><p>Rules recognize build output and caches, then check git state, open files and recent activity.</p></li>
             <li><h3>Select</h3><p>Nothing is preselected. Locked items cannot be selected.</p></li>
             <li><h3>Preview</h3><p>A sheet lists every selected path. Heft checks each item again before it moves.</p></li>
-            <li><h3>Move to Trash</h3><p>Items go to the Trash and into a ledger. Space returns when you empty the Trash.</p></li>
-            <li><h3>Undo</h3><p>Restore from the ledger, then see the measured change in free space.</p></li>
+            <li><h3>Move to Trash</h3><p>Items go to the Trash and into a ledger. Space returns only when you empty them.</p></li>
+            <li><h3>Undo or empty</h3><p>Restore from the ledger, or empty just the items Heft moved. Either way you see the measured change in free space for the whole volume.</p></li>
           </ol>
           <p class="promise"><b>Estimates are upper bounds.</b> Heft reports allocated bytes. APFS clones and snapshots can make the space you get back smaller.</p>
         </div>

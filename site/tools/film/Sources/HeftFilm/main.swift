@@ -3,7 +3,8 @@
 //   swift run --package-path site/tools/film heft-film <captures-dir> <out-dir>
 //
 // <captures-dir> must hold the native app captures fixture-cleanup.png,
-// fixture-preview.png and fixture-undo.png (fixture workspace, synthetic data).
+// fixture-preview.png, fixture-undo.png and fixture-empty.png (fixture workspace,
+// synthetic data), as written to target/ui-check by the fixture capture test.
 // Writes map-exploration.mp4, preview-undo.mp4, a JPEG poster and a WebVTT caption
 // track for each film. Every map frame comes from HeftMap's own Metal renderer drawing
 // the deterministic `MapFixture.developerWorkspace` layout.
@@ -157,23 +158,25 @@ struct Canvas {
 
 struct Caption { var start: Double; var end: Double; var title: String; var body: String }
 
-func drawCaption(_ cv: Canvas, _ caps: [Caption], t: Double) {
+/// `shade` scales the dark gradient behind the caption; app-capture stages sit on black
+/// and skip it so the gradient never dims a window's footer buttons.
+func drawCaption(_ cv: Canvas, _ caps: [Caption], t: Double, shade: Double = 1) {
     for c in caps {
         let a = CGFloat(window(t, c.start, c.end, fade: 0.4))
         guard a > 0.001 else { continue }
         let rise = CGFloat(1 - smooth((t - c.start) / 0.5)) * 10
         cv.ctx.saveGState(); cv.ctx.setAlpha(a)
-        cv.verticalShade(from: 470, to: 720, alpha: 0.78)
+        if shade > 0.001 { cv.verticalShade(from: 470, to: 720, alpha: 0.78 * CGFloat(shade)) }
         cv.text(c.title, at: CGPoint(x: 64, y: 588 + rise), size: 30, weight: .semibold, tracking: -0.3)
-        cv.text(c.body, at: CGPoint(x: 64, y: 630 + rise), size: 19, alpha: 0.72, width: 900)
+        cv.text(c.body, at: CGPoint(x: 64, y: 630 + rise), size: 19, alpha: 0.72, width: 1000)
         cv.ctx.restoreGState()
     }
 }
 
-func drawBadge(_ cv: Canvas, alpha: Double) {
+/// Top-right tag naming which synthetic fixture the frame shows.
+func drawBadge(_ cv: Canvas, _ label: String = "Synthetic fixture data", alpha: Double) {
     guard alpha > 0.001 else { return }
     cv.ctx.saveGState(); cv.ctx.setAlpha(CGFloat(alpha))
-    let label = "Synthetic fixture data"
     let w = cv.measure(label, size: 14, weight: .medium) + 30
     let r = CGRect(x: CGFloat(W) - 40 - w, y: 32, width: w, height: 30)
     cv.fill(r, color(0x000000, 0.55), radius: 15)
@@ -196,6 +199,53 @@ func drawSteps(_ cv: Canvas, _ steps: [String], active: Int, alpha: Double) {
                 color: on ? color(0x0A0A0A) : color(0xFFFFFF), alpha: on ? 1 : (done ? 0.75 : 0.45))
         x += w + 8
     }
+    cv.ctx.restoreGState()
+}
+
+/// The app's path bar: folder names joined by chevrons, the open folder in bold.
+func drawBreadcrumb(_ cv: Canvas, _ parts: [String], alpha: Double) {
+    guard alpha > 0.001, !parts.isEmpty else { return }
+    cv.ctx.saveGState(); cv.ctx.setAlpha(CGFloat(alpha))
+    let sep = "  ›  "
+    let widths = parts.enumerated().map { i, p in cv.measure(p, size: 14, weight: i == parts.count - 1 ? .semibold : .regular) }
+    let total = widths.reduce(0, +) + CGFloat(parts.count - 1) * cv.measure(sep, size: 14) + 28
+    cv.fill(CGRect(x: 40, y: 32, width: total, height: 30), color(0x000000, 0.62), radius: 15)
+    var x: CGFloat = 54
+    for (i, p) in parts.enumerated() {
+        let last = i == parts.count - 1
+        cv.text(p, at: CGPoint(x: x, y: 38), size: 14, weight: last ? .semibold : .regular, alpha: last ? 1 : 0.62)
+        x += widths[i]
+        if !last {
+            cv.text(sep, at: CGPoint(x: x, y: 38), size: 14, alpha: 0.4)
+            x += cv.measure(sep, size: 14)
+        }
+    }
+    cv.ctx.restoreGState()
+}
+
+/// Outlines a folder's footprint (projected rooftop corners) and pins a name chip to it.
+func drawFolderMarker(_ cv: Canvas, outline: [CGPoint], title: String, detail: String, alpha: Double) {
+    guard alpha > 0.001, outline.count == 4 else { return }
+    cv.ctx.saveGState(); cv.ctx.setAlpha(CGFloat(alpha))
+    let path = CGMutablePath()
+    path.addLines(between: outline.map { CGPoint(x: $0.x, y: CGFloat(H) - $0.y) })
+    path.closeSubpath()
+    cv.ctx.setLineJoin(.round)
+    cv.ctx.addPath(path); cv.ctx.setStrokeColor(color(0x000000, 0.55)); cv.ctx.setLineWidth(6); cv.ctx.strokePath()
+    cv.ctx.addPath(path); cv.ctx.setStrokeColor(color(0xFFFFFF, 0.95)); cv.ctx.setLineWidth(2.5); cv.ctx.strokePath()
+    // Chip above the outline's highest corner, kept inside the frame.
+    let top = outline.min { $0.y < $1.y }!
+    let tw = cv.measure(title, size: 15, weight: .semibold), dw = cv.measure(detail, size: 15)
+    let w = tw + dw + 40, h: CGFloat = 32
+    let x = min(max(top.x - w / 2, 40), CGFloat(W) - 40 - w)
+    let y = min(max(top.y - h - 14, 80), 520)
+    let pin = CGPoint(x: min(max(top.x, x + 16), x + w - 16), y: y + h)
+    cv.ctx.setStrokeColor(color(0xFFFFFF, 0.9)); cv.ctx.setLineWidth(1.5)
+    cv.ctx.move(to: CGPoint(x: pin.x, y: CGFloat(H) - pin.y))
+    cv.ctx.addLine(to: CGPoint(x: top.x, y: CGFloat(H) - top.y)); cv.ctx.strokePath()
+    cv.fill(CGRect(x: x, y: y, width: w, height: h), color(0xFFFFFF, 0.96), radius: 8)
+    cv.text(title, at: CGPoint(x: x + 14, y: y + 7), size: 15, weight: .semibold, color: color(0x0A0A0A))
+    cv.text(detail, at: CGPoint(x: x + 26 + tw, y: y + 7), size: 15, color: color(0x0A0A0A), alpha: 0.6)
     cv.ctx.restoreGState()
 }
 
@@ -372,6 +422,23 @@ final class MapDirector {
     func totalBytes(underPath prefix: String) -> UInt64 {
         fixture.nodes.values.filter { $0.path == prefix }.map(\.bytes).first ?? 0
     }
+
+    /// The whole fixture's size, for the badge that names the map's data.
+    var rootSize: String {
+        let root = fixture.nodes.values.max { $0.bytes < $1.bytes }?.bytes ?? 0
+        return ByteCountFormatter.string(fromByteCount: Int64(root), countStyle: .file)
+    }
+
+    /// Screen corners of the rooftop rectangle over `boxes`, using the current camera.
+    func outline(of boxes: [MapBox]) -> [CGPoint] {
+        let g = map.state.geometry(aspect: fixture.layout.aspectRatio)
+        var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+        for b in boxes { let r = g.bounds(of: b); lo = simd_min(lo, r.min); hi = simd_max(hi, r.max) }
+        let p = map.projector(viewSize: size)
+        let pts = [SIMD3(lo.x, hi.y, lo.z), SIMD3(hi.x, hi.y, lo.z), SIMD3(hi.x, hi.y, hi.z), SIMD3(lo.x, hi.y, hi.z)]
+            .compactMap(p.project)
+        return pts.count == 4 ? pts : []
+    }
 }
 
 // MARK: Film 1 — map exploration
@@ -389,12 +456,15 @@ func mapExploration(out: URL, icon: CGImage?) throws {
     let safeBytes = d.fixture.nodes.values.filter { $0.category == .safe && safeIDs.contains($0.id) }.reduce(UInt64(0)) { $0 + $1.bytes }
     let safeLabel = ByteCountFormatter.string(fromByteCount: Int64(safeBytes), countStyle: .file)
 
+    let buildBoxes = d.boxes { _, n in n.path.contains(buildFolder + "/") }
+    let crumbs = ["Workspace"] + buildFolder.split(separator: "/").map(String.init)
+
     let total = 25.0
     let caps = [
         Caption(start: 2.6, end: 8.2, title: "Your disk as a city of folders",
                 body: "Each block is a file or folder. Its footprint is the space it takes on disk."),
-        Caption(start: 8.4, end: 13.6, title: "A \(buildSize) build folder",
-                body: "\(buildFolder). Amber stripes mark items that need extra confirmation or are locked."),
+        Caption(start: 8.4, end: 13.6, title: "Into a \(buildSize) build folder",
+                body: "The outlined block is the folder, and the path bar shows where it lives. Amber stripes mark items that need extra confirmation or are locked."),
         Caption(start: 13.8, end: 18.4, title: "Mint blocks match a cleanup rule",
                 body: "\(safeLabel) of caches and build folders that tools can rebuild. Heft only recommends them."),
         Caption(start: 18.6, end: 22.2, title: "Flat view for side-by-side sizes",
@@ -442,10 +512,14 @@ func mapExploration(out: URL, icon: CGImage?) throws {
             d.move(from: d.map.state.camera, to: end, at: t, duration: 1.6)
         }
         let mapImage = d.render(at: t)
+        let focusA = window(t, 9.2, 13.6, fade: 0.5)
+        let outline = focusA > 0.001 ? d.outline(of: buildBoxes) : []
         film.add { cv in
             cv.fill(CGRect(x: 0, y: 0, width: W, height: H), color(0x18202B))
             cv.image(mapImage, in: CGRect(x: 0, y: 0, width: W, height: H))
-            drawBadge(cv, alpha: window(t, 2.2, 22.6, fade: 0.5))
+            drawFolderMarker(cv, outline: outline, title: "build", detail: buildSize, alpha: focusA)
+            drawBreadcrumb(cv, crumbs, alpha: focusA)
+            drawBadge(cv, "Synthetic \(d.rootSize) workspace", alpha: window(t, 2.2, 22.6, fade: 0.5))
             drawCaption(cv, caps, t: t)
             drawTitleCard(cv, icon: icon, title: "Heft", line: "See what fills your Mac. Map exploration.",
                           alpha: 1 - smooth((t - 1.6) / 0.7))
@@ -459,40 +533,57 @@ func mapExploration(out: URL, icon: CGImage?) throws {
 
 // MARK: Film 2 — preview and undo
 
+/// A native app capture shown on a card. Keyframes pan a crop rectangle (capture pixels,
+/// top-left origin); the card takes the crop's aspect so nothing is cut off sideways.
+/// `marks` ring real controls in the capture (buttons, the checked row) while they matter.
 struct Still {
     var image: CGImage
-    /// Keyframes: time, crop centre (0…1 of image), crop width as a fraction of the image width.
-    var keys: [(t: Double, cx: Double, cy: Double, w: Double)]
-    var cardAspect: Double
+    var keys: [(t: Double, r: CGRect)]
+    var marks: [(a: Double, b: Double, r: CGRect)] = []
     var maxBox = CGSize(width: 1160, height: 470)
+
+    func crop(at t: Double) -> CGRect {
+        var r = keys[0].r
+        if let j = keys.firstIndex(where: { $0.t > t }), j > 0 {
+            let a = keys[j - 1], b = keys[j], u = smooth((t - a.t) / (b.t - a.t))
+            r = CGRect(x: lerp(a.r.minX, b.r.minX, u), y: lerp(a.r.minY, b.r.minY, u),
+                       width: lerp(a.r.width, b.r.width, u), height: lerp(a.r.height, b.r.height, u))
+        } else if t >= keys.last!.t { r = keys.last!.r }
+        return r.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
 
     func draw(_ cv: Canvas, t: Double, alpha: Double, lift: Double) {
         guard alpha > 0.001 else { return }
-        let iw = Double(image.width), ih = Double(image.height)
-        let aspect = cardAspect
+        let c = crop(at: t)
+        let aspect = c.width / c.height
         var card = CGSize(width: maxBox.width, height: maxBox.width / aspect)
         if card.height > maxBox.height { card = CGSize(width: maxBox.height * aspect, height: maxBox.height) }
-        let origin = CGPoint(x: (CGFloat(W) - card.width) / 2, y: 92 + (maxBox.height - card.height) / 2 + CGFloat(lift))
-        // interpolate keyframes
-        var k = keys[0]
-        if let j = keys.firstIndex(where: { $0.t > t }), j > 0 {
-            let a = keys[j - 1], b = keys[j], u = smooth((t - a.t) / (b.t - a.t))
-            k = (t, lerp(a.cx, b.cx, u), lerp(a.cy, b.cy, u), lerp(a.w, b.w, u))
-        } else if t >= keys.last!.t { k = keys.last! }
-        var cw = k.w * iw, ch = cw / aspect
-        if ch > ih { ch = ih; cw = ch * aspect }
-        let cx = min(max(k.cx * iw, cw / 2), iw - cw / 2), cy = min(max(k.cy * ih, ch / 2), ih - ch / 2)
-        let crop = CGRect(x: cx - cw / 2, y: cy - ch / 2, width: cw, height: ch).integral
-        guard let piece = image.cropping(to: crop) else { return }
-        let r = CGRect(origin: origin, size: card)
+        let r = CGRect(x: (CGFloat(W) - card.width) / 2, y: 92 + (maxBox.height - card.height) / 2 + CGFloat(lift),
+                       width: card.width, height: card.height)
+        guard let piece = image.cropping(to: c.integral) else { return }
         cv.ctx.saveGState(); cv.ctx.setAlpha(CGFloat(alpha))
         cv.ctx.setShadow(offset: CGSize(width: 0, height: -18), blur: 50, color: color(0x000000, 0.7))
-        cv.fill(r, color(0x1E2128), radius: 14)
+        cv.fill(r, color(0x1E2128), radius: 12)
         cv.ctx.setShadow(offset: .zero, blur: 0, color: nil)
-        cv.image(piece, in: r, radius: 14)
-        cv.ctx.setStrokeColor(color(0xFFFFFF, 0.12)); cv.ctx.setLineWidth(1)
-        cv.ctx.addPath(CGPath(roundedRect: cv.rect(r).insetBy(dx: 0.5, dy: 0.5), cornerWidth: 14, cornerHeight: 14, transform: nil))
+        cv.image(piece, in: r, radius: 12)
+        cv.ctx.setStrokeColor(color(0xFFFFFF, 0.14)); cv.ctx.setLineWidth(1)
+        cv.ctx.addPath(CGPath(roundedRect: cv.rect(r).insetBy(dx: 0.5, dy: 0.5), cornerWidth: 12, cornerHeight: 12, transform: nil))
         cv.ctx.strokePath()
+        // Rings around the control being used, mapped from capture pixels to the card.
+        let s = card.width / c.width
+        for m in marks {
+            let a = window(t, m.a, m.b, fade: 0.3)
+            guard a > 0.001 else { continue }
+            let ring = CGRect(x: r.minX + (m.r.minX - c.minX) * s, y: r.minY + (m.r.minY - c.minY) * s,
+                              width: m.r.width * s, height: m.r.height * s).insetBy(dx: -6, dy: -5)
+            guard r.insetBy(dx: -2, dy: -2).contains(ring.insetBy(dx: 4, dy: 4)) else { continue }
+            let pulse = 1 + 0.5 * (1 - smooth((t - m.a) / 0.6))
+            cv.ctx.saveGState(); cv.ctx.setAlpha(CGFloat(alpha * a))
+            let rr = ring.insetBy(dx: -4 * (pulse - 1) * 2, dy: -4 * (pulse - 1) * 2)
+            cv.ctx.addPath(CGPath(roundedRect: cv.rect(rr), cornerWidth: 9, cornerHeight: 9, transform: nil))
+            cv.ctx.setStrokeColor(color(0xF2A23A)); cv.ctx.setLineWidth(2.5); cv.ctx.strokePath()
+            cv.ctx.restoreGState()
+        }
         cv.ctx.restoreGState()
     }
 }
@@ -501,45 +592,60 @@ struct Still {
 func previewUndo(out: URL, captures: URL, icon: CGImage?) throws {
     let d = MapDirector()
     let targetFolder = "projects/indexer/target"
-    let targetIDs = Set(d.boxes { _, n in n.path.contains(targetFolder + "/") }.map(\.nodeID))
+    let targetBoxes = d.boxes { _, n in n.path.contains(targetFolder + "/") }
+    let targetIDs = Set(targetBoxes.map(\.nodeID))
+    let mapTargetSize = d.bytes(d.fixture.nodes.values.first { d.displayPath($0.id) == targetFolder }!.id)
 
-    let cleanupImage = loadImage(captures.appendingPathComponent("fixture-cleanup.png").path)
-    // Crop keys: time, centre x/y (fraction of the capture), crop width (fraction).
-    let cleanup = Still(image: cleanupImage,
-                        keys: [(7.0, 0.5, 0.3, 1.0), (8.2, 0.5, 0.3, 1.0), (10.2, 0.28, 0.43, 0.56), (11.4, 0.28, 0.43, 0.56), (12.6, 0.70, 0.86, 0.56)],
-                        cardAspect: 2.3)
-    let previewPath = captures.appendingPathComponent("fixture-preview.png").path
-    let preview: Still
-    if CommandLine.arguments.contains("--preview-from-cleanup") {
-        // Until a clean preview-sheet capture exists, show the cleanup footer that opens it.
-        preview = Still(image: cleanupImage, keys: [(12.6, 0.70, 0.86, 0.56), (16.8, 0.80, 0.93, 0.42)], cardAspect: 2.3)
-    } else {
-        // Path lines sit at y 196…262 of the 1320×780 sheet capture.
-        let img = loadImage(previewPath) { raw in
-            guard raw.width == 1320, raw.height == 780 else { return raw }
-            return maskFixturePrefix(raw, lines: CGRect(x: 52, y: 196, width: 1218, height: 68),
-                                     tail: "/Workspace/indexer/target", fontSize: 24)
+    // Captures from the fixture app (dark appearance). Pixel rectangles below come from
+    // the 2160×1384 cleanup window, the 1320×454 preview sheet and the 2160×734 result panels.
+    func png(_ name: String) -> String { captures.appendingPathComponent(name).path }
+    func expect(_ img: CGImage, _ w: Int, _ h: Int, _ name: String) -> CGImage {
+        guard img.width == w, img.height == h else {
+            FileHandle.standardError.write(Data("\(name) is \(img.width)×\(img.height), expected \(w)×\(h); re-measure the crops.\n".utf8)); exit(4)
         }
-        preview = Still(image: img, keys: [(12.6, 0.5, 0.5, 1.0), (14.0, 0.5, 0.5, 1.0), (16.8, 0.40, 0.42, 0.8)],
-                        cardAspect: Double(img.width) / Double(img.height))
+        return img
     }
-    let undo = Still(image: loadImage(captures.appendingPathComponent("fixture-undo.png").path),
-                     keys: [(17.0, 0.39, 0.5, 0.78), (18.4, 0.39, 0.5, 0.78), (21.8, 0.31, 0.30, 0.62)],
-                     cardAspect: 2.3)
+    let full = { (w: Int, h: Int) in CGRect(x: 0, y: 0, width: w, height: h) }
+    let cleanup = Still(
+        image: expect(loadImage(png("fixture-cleanup.png")), 2160, 1384, "fixture-cleanup.png"),
+        keys: [(7.0, full(2160, 1384)), (8.4, full(2160, 1384)),
+               (9.8, CGRect(x: 0, y: 130, width: 2160, height: 860)), (11.4, CGRect(x: 0, y: 130, width: 2160, height: 860)),
+               (12.4, CGRect(x: 0, y: 524, width: 2160, height: 860))],
+        marks: [(9.6, 11.6, CGRect(x: 26, y: 506, width: 2120, height: 140)),   // the checked indexer/target row
+                (12.4, 13.2, CGRect(x: 1953, y: 1312, width: 162, height: 48))]) // Preview…
+    let preview = Still(
+        image: expect(loadImage(png("fixture-preview.png")) { raw in
+            // The sheet prints the per-run temporary folder; replace that prefix with a tag.
+            maskFixturePrefix(raw, lines: CGRect(x: 52, y: 196, width: 1218, height: 68),
+                              tail: "/Workspace/indexer/target", fontSize: 24)
+        }, 1320, 454, "fixture-preview.png"),
+        keys: [(13.2, full(1320, 454))],
+        marks: [(15.4, 17.4, CGRect(x: 1057, y: 363, width: 218, height: 47))]) // Move to Trash
+    let resultLines = CGRect(x: 32, y: 222, width: 1020, height: 142)
+    // After the whole panel, zoom to the complete result text (title through the item count).
+    let resultZoom = CGRect(x: 0, y: 150, width: 1240, height: 300)
+    let undo = Still(image: expect(loadImage(png("fixture-undo.png")), 2160, 734, "fixture-undo.png"),
+                     keys: [(17.6, full(2160, 734)), (18.4, full(2160, 734)), (19.4, resultZoom)],
+                     marks: [(19.4, 21.8, resultLines)])
+    let empty = Still(image: expect(loadImage(png("fixture-empty.png")), 2160, 734, "fixture-empty.png"),
+                      keys: [(22.0, full(2160, 734)), (22.8, full(2160, 734)), (23.8, resultZoom)],
+                      marks: [(23.8, 26.2, resultLines)])
 
     let caps = [
         Caption(start: 2.6, end: 6.8, title: "Heft spots a Rust build folder",
-                body: "indexer/target is build output that cargo build can recreate. Heft recommends it, nothing more."),
-        Caption(start: 7.0, end: 12.4, title: "You choose each item",
-                body: "Recommendations show confidence, git state, open files and rebuild cost. Locked items stay locked."),
-        Caption(start: 12.6, end: 16.8, title: "Preview before anything moves",
+                body: "\(targetFolder) is build output that cargo build can recreate. Heft recommends it, nothing more."),
+        Caption(start: 7.2, end: 13.0, title: "You choose each item",
+                body: "In the app’s small fixture workspace the same folder holds 524 KB. You tick each item; locked items cannot be ticked."),
+        Caption(start: 13.2, end: 17.4, title: "Preview before anything moves",
                 body: "The sheet lists every selected path. Heft checks each item again, then moves it to Trash."),
-        Caption(start: 17.0, end: 21.8, title: "Undo puts it back",
-                body: "The ledger restores items from Trash and reports the measured change in free space."),
+        Caption(start: 17.6, end: 21.8, title: "Undo puts it back",
+                body: "Heft restores the 524 KB from Trash and reports how free space changed on the whole volume."),
+        Caption(start: 22.0, end: 26.2, title: "Or empty it when you are sure",
+                body: "Emptying is its own step and covers only items Heft moved. Other disk activity also moves the reading."),
     ]
-    let steps = ["Find", "Select", "Preview", "Undo"]
-    let total = 25.0
-    let film = try Film(url: out.appendingPathComponent("preview-undo.mp4"), posterFrame: Int(10.6 * 30), bitrate: 1_000_000)
+    let steps = ["Find", "Select", "Preview", "Undo", "Empty"]
+    let total = 29.5
+    let film = try Film(url: out.appendingPathComponent("preview-undo.mp4"), posterFrame: Int(10.8 * 30), bitrate: 1_100_000)
     var fired = Set<String>()
     for f in 0..<Int(total * Double(FPS)) {
         let t = Double(f) / Double(FPS)
@@ -551,27 +657,33 @@ func previewUndo(out: URL, captures: URL, icon: CGImage?) throws {
         if t >= 2.5 && !fired.contains("push") {
             fired.insert("push")
             let start = d.map.state.camera
-            let target = d.boxes { _, n in n.path.contains(targetFolder + "/") }
-            let end = d.camera(fitting: target, yaw: start.yaw - 0.3, pitch: 0.86, margin: 0.42)
+            let end = d.camera(fitting: targetBoxes, yaw: start.yaw - 0.3, pitch: 0.86, margin: 0.42)
             d.move(from: start, to: end, at: t, duration: 4.2)
         }
         let mapImage = t < 7.4 ? d.render(at: t) : nil
-        let step = t < 7.0 ? 0 : t < 12.6 ? 1 : t < 17.0 ? 2 : 3
+        let markA = window(t, 4.4, 7.0, fade: 0.4)
+        let outline = markA > 0.001 ? d.outline(of: targetBoxes) : []
+        let mapA = 1 - smooth((t - 6.8) / 0.5)
+        let step = t < 7.0 ? 0 : t < 13.2 ? 1 : t < 17.6 ? 2 : t < 22.0 ? 3 : 4
         film.add { cv in
             cv.fill(CGRect(x: 0, y: 0, width: W, height: H), color(0x000000))
             if let mapImage {
-                cv.image(mapImage, in: CGRect(x: 0, y: 0, width: W, height: H), alpha: CGFloat(1 - smooth((t - 6.8) / 0.5)))
+                cv.image(mapImage, in: CGRect(x: 0, y: 0, width: W, height: H), alpha: CGFloat(mapA))
+                drawFolderMarker(cv, outline: outline, title: "indexer/target", detail: mapTargetSize, alpha: markA)
             }
-            cleanup.draw(cv, t: t, alpha: window(t, 6.9, 12.6, fade: 0.45), lift: 14 * (1 - smooth((t - 6.9) / 0.6)))
-            preview.draw(cv, t: t, alpha: window(t, 12.5, 17.0, fade: 0.45), lift: 14 * (1 - smooth((t - 12.5) / 0.6)))
-            undo.draw(cv, t: t, alpha: window(t, 16.9, 22.2, fade: 0.45), lift: 14 * (1 - smooth((t - 16.9) / 0.6)))
-            drawSteps(cv, steps, active: step, alpha: window(t, 2.2, 22.6, fade: 0.5))
-            drawBadge(cv, alpha: window(t, 2.2, 22.6, fade: 0.5))
-            drawCaption(cv, caps, t: t)
+            cleanup.draw(cv, t: t, alpha: window(t, 6.9, 13.2, fade: 0.45), lift: 14 * (1 - smooth((t - 6.9) / 0.6)))
+            preview.draw(cv, t: t, alpha: window(t, 13.1, 17.6, fade: 0.45), lift: 14 * (1 - smooth((t - 13.1) / 0.6)))
+            undo.draw(cv, t: t, alpha: window(t, 17.5, 22.0, fade: 0.45), lift: 14 * (1 - smooth((t - 17.5) / 0.6)))
+            empty.draw(cv, t: t, alpha: window(t, 21.9, 26.6, fade: 0.45), lift: 14 * (1 - smooth((t - 21.9) / 0.6)))
+            drawSteps(cv, steps, active: step, alpha: window(t, 2.2, 26.8, fade: 0.5))
+            // Two different synthetic fixtures: say which one is on screen.
+            drawBadge(cv, "Map: synthetic \(d.rootSize) workspace", alpha: window(t, 2.2, 7.0, fade: 0.4))
+            drawBadge(cv, "App: small fixture workspace", alpha: window(t, 7.0, 26.8, fade: 0.4))
+            drawCaption(cv, caps, t: t, shade: mapA)
             drawTitleCard(cv, icon: icon, title: "Heft", line: "Recommend, preview, undo.",
                           alpha: 1 - smooth((t - 1.6) / 0.7))
             drawTitleCard(cv, icon: icon, title: "Nothing leaves without you", line: "Heft never deletes on its own. github.com/etphli/heft",
-                          alpha: smooth((t - 22.4) / 0.7))
+                          alpha: smooth((t - 26.6) / 0.7))
         }
     }
     film.finish(poster: out.appendingPathComponent("preview-undo.jpg"))
