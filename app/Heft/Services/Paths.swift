@@ -49,7 +49,7 @@ enum SafePath {
             let info: PathIdentity
             do {
                 info = try PathIdentity.read(componentPath)
-            } catch let error as POSIXError where create && error.code == .ENOENT {
+            } catch where create && posixCode(of: error) == .ENOENT {
                 if mkdir(componentPath, 0o700) != 0, errno != EEXIST { throw posixError() }
                 info = try PathIdentity.read(componentPath)
             }
@@ -66,4 +66,10 @@ enum SafePath {
 
 func posixError() -> POSIXError {
     POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+}
+
+func posixCode(of error: Error) -> POSIXErrorCode? {
+    let failure = error as NSError
+    guard failure.domain == NSPOSIXErrorDomain, let code = Int32(exactly: failure.code) else { return nil }
+    return POSIXErrorCode(rawValue: code)
 }

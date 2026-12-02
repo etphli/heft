@@ -2,12 +2,13 @@ import Foundation
 import SQLite3
 
 enum LedgerState: String, Codable, Sendable {
-    case moving, trashed, restoring, restored, emptying, emptied, failed
+    case moving, trashed, returning, returned, restoring, restored, emptying, emptied, failed
 
     var label: String {
         switch self {
-        case .moving, .restoring, .emptying: "Needs inspection"
+        case .moving, .returning, .restoring, .emptying: "Needs inspection"
         case .trashed: "In Trash"
+        case .returned: "Returned to original location"
         case .restored: "Restored"
         case .emptied: "Emptied"
         case .failed: "Failed"
@@ -29,8 +30,12 @@ struct LedgerItem: Codable, Identifiable, Sendable {
     var reclaimEstimate: UInt64?
     var moveTrashDirectory: String?
     var moveTrashIdentity: PathIdentity?
+    var moveSourceParentIdentity: PathIdentity?
+    var requiresMoveRecovery: Bool?
     var actionSnapshot: TrashSnapshot?
     var state: LedgerState = .moving
+
+    var canEmpty: Bool { state == .trashed && requiresMoveRecovery != true }
 }
 
 struct DirectorySample: Codable, Sendable {

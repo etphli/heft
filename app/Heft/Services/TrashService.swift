@@ -47,6 +47,7 @@ struct CleanupReport: Sendable {
 struct EmptyTrashPreview: Identifiable, Sendable {
     let id = UUID()
     let items: [Item]
+    let skipped: [CleanupResult]
 
     struct Item: Identifiable, Sendable {
         let id: UUID
@@ -63,6 +64,7 @@ struct TrashService {
     let fixtureTrash: URL?
     #if HEFT_FIXTURE
     var beforeRemovingFixturePath: ((String) throws -> Void)?
+    var afterMovingFixturePath: ((String) throws -> Void)?
     #endif
 
     func entries(before: Date? = nil) throws -> [LedgerItem] {
@@ -118,14 +120,25 @@ struct TrashService {
                 var entry = LedgerItem(batch: batch, date: .now, originalPath: candidate.path,
                                        allocatedBytes: candidate.bytes, ruleID: candidate.ruleID,
                                        originalIdentity: identity)
+                let reviewed: TrashSnapshot
                 do {
-                    entry.actionSnapshot = try TrashTree.inspect(source.path, expected: identity)
+                    entry.moveSourceParentIdentity = try PathIdentity.read(SafePath.parent(of: source.path))
+                    reviewed = try TrashTree.inspect(source.path, expected: identity,
+                                                    expectedParent: entry.moveSourceParentIdentity)
+                    entry.actionSnapshot = reviewed
                     entry.moveTrashDirectory = trash.path
                     entry.moveTrashIdentity = try PathIdentity.read(trash.path)
                     entry.reclaimEstimate = candidate.estimate
+                    // The snapshot holds no descriptors when the core checks for open files.
                     try revalidate(candidate.id, extraConfirmed)
-                    guard try checkedIdentity(source.path) == identity else {
+                    try ledger.save(entry)
+                    guard try TrashTree.inspect(source.path, expected: identity,
+                                                expectedParent: entry.moveSourceParentIdentity) == reviewed else {
                         throw OperationError("The item changed during the safety check.")
+                    }
+                    try SafePath.checkParents(trash.path + "/item")
+                    guard try PathIdentity.read(trash.path) == entry.moveTrashIdentity else {
+                        throw OperationError("The verified Trash folder changed during the safety check.")
                     }
                 } catch {
                     entry.state = .failed
@@ -133,22 +146,37 @@ struct TrashService {
                     try? ledger.save(entry)
                     throw error
                 }
-                try ledger.save(entry)
                 do {
                     let result = try moveToTrash(source, in: trash, recordID: entry.id)
-                    guard let result, SafePath.parent(of: result.path) == trash.path,
-                          try PathIdentity.read(trash.path) == entry.moveTrashIdentity,
-                          try checkedIdentity(result.path) == identity else {
+                    guard let result, SafePath.parent(of: result.path) == trash.path else {
                         throw OperationError("Heft could not verify the moved item in Trash.")
+                    }
+                    entry.trashPath = result.path
+                    try ledger.save(entry)
+                    #if HEFT_FIXTURE
+                    try afterMovingFixturePath?(result.path)
+                    #endif
+                    let moved = try? TrashTree.inspect(result.path, expected: identity,
+                                                       expectedParent: entry.moveTrashIdentity)
+                    guard moved?.sameContents(as: reviewed) == true else {
+                        guard try verifiedTrashDirectory(for: result.path) == entry.moveTrashIdentity,
+                              try checkedIdentity(result.path) == identity else {
+                            throw OperationError("Heft could not verify the moved item in Trash.")
+                        }
+                        let reason = moved == nil ? Self.unverifiedMove : "The item changed during the move."
+                        return returnUnverifiedMove(&entry, from: result.path, reason: reason)
                     }
                     recordMove(&entry, at: result.path)
                     return complete(entry, message: "Moved to Trash")
                 } catch {
                     if let recovered = try? reconcile(entry), recovered.state == .trashed {
+                        if recovered.requiresMoveRecovery == true {
+                            return moveRecoveryResult(recovered, reason: Self.unverifiedMove)
+                        }
                         return .init(path: candidate.path, message: "Moved to Trash", item: recovered)
                     }
                     if (try? checkedIdentity(candidate.path)) != identity {
-                        throw OperationError("Heft could not verify where the item ended up. Check the original location and Finder’s Trash.")
+                        throw OperationError("Heft could not verify the move. Check the entry in History, the original location, and Finder’s Trash.")
                     }
                     throw error
                 }
@@ -180,7 +208,7 @@ struct TrashService {
                     try SafePath.renameExclusively(source, to: destination)
                 } catch {
                     _ = try? reconcile(entry)
-                    if let error = error as? POSIXError, error.code == .EEXIST || error.code == .ENOTEMPTY {
+                    if let code = posixCode(of: error), code == .EEXIST || code == .ENOTEMPTY {
                         throw OperationError("The original path is occupied. Choose Restore Alongside to keep both.")
                     }
                     throw error
@@ -194,18 +222,29 @@ struct TrashService {
     }
 
     func previewEmpty(_ ids: [UUID]) throws -> EmptyTrashPreview {
-        let items = try ids.map { id in
-            let (entry, path) = try availableItem(id)
-            return EmptyTrashPreview.Item(id: id, originalPath: entry.originalPath, trashPath: path,
-                                          device: entry.originalIdentity.device,
-                                          snapshot: try TrashTree.inspect(path, expected: entry.originalIdentity))
+        var items: [EmptyTrashPreview.Item] = []
+        var skipped: [CleanupResult] = []
+        for id in ids {
+            let recorded = try ledger.item(id: id)
+            do {
+                guard let recorded else { throw OperationError("The ledger entry is unavailable.") }
+                let (entry, path) = try availableItem(recorded)
+                guard entry.canEmpty else { throw Self.moveNeedsRecovery }
+                items.append(.init(id: id, originalPath: entry.originalPath, trashPath: path,
+                                   device: entry.originalIdentity.device,
+                                   snapshot: try TrashTree.inspect(path, expected: entry.originalIdentity)))
+            } catch {
+                skipped.append(.init(path: recorded?.originalPath ?? "Trash entry \(id)",
+                                     message: error.localizedDescription, item: nil))
+            }
         }
-        return .init(items: items)
+        return .init(items: items, skipped: skipped)
     }
 
     func empty(_ preview: EmptyTrashPreview) -> [CleanupResult] {
-        preview.items.map { reviewed in
-            runRecordedAction(reviewed.id) { entry, source in
+        let results = preview.items.map { reviewed in
+            runRecordedAction(reviewed.id, reportedPath: reviewed.originalPath) { entry, source in
+                guard entry.canEmpty else { throw Self.moveNeedsRecovery }
                 guard reviewed.trashPath == source else { throw Self.stalePreview }
                 let tree: TrashTree
                 do {
@@ -242,14 +281,17 @@ struct TrashService {
                                                    entry.reclaimEstimate ?? reviewed.snapshot.allocatedBytes))
             }
         }
+        return results + preview.skipped
     }
 
     private static let stalePreview = OperationError("The Trash item changed. Review a new Empty Trash preview before trying again.")
+    private static let unverifiedMove = "Heft could not verify the item’s contents after the move."
+    private static let moveNeedsRecovery = OperationError("\(unverifiedMove) Restore it from History.")
 
     private func runRecordedAction(
-        _ id: UUID, perform: (inout LedgerItem, String) throws -> CleanupResult
+        _ id: UUID, reportedPath: String? = nil, perform: (inout LedgerItem, String) throws -> CleanupResult
     ) -> CleanupResult {
-        var path = "Trash entry \(id)"
+        var path = reportedPath ?? "Trash entry \(id)"
         do {
             guard let recorded = try ledger.item(id: id) else { throw OperationError("The ledger entry is unavailable.") }
             path = recorded.originalPath
@@ -258,11 +300,6 @@ struct TrashService {
         } catch {
             return .init(path: path, message: error.localizedDescription, item: nil)
         }
-    }
-
-    private func availableItem(_ id: UUID) throws -> (LedgerItem, String) {
-        guard let entry = try ledger.item(id: id) else { throw OperationError("The ledger entry is unavailable.") }
-        return try availableItem(entry)
     }
 
     private func availableItem(_ recorded: LedgerItem) throws -> (LedgerItem, String) {
@@ -281,26 +318,74 @@ struct TrashService {
         return .init(path: entry.originalPath, message: message, item: entry, reviewedBytes: reviewedBytes)
     }
 
+    private func returnUnverifiedMove(_ entry: inout LedgerItem, from path: String, reason: String) -> CleanupResult {
+        entry.state = .returning
+        entry.requiresMoveRecovery = true
+        do {
+            try ledger.save(entry)
+            try TrashTree.renameBack(from: path, for: entry)
+        } catch {
+            // Reconcile the actual paths even if the return could not complete.
+        }
+        return moveRecoveryResult((try? reconcile(entry)) ?? entry, reason: reason)
+    }
+
+    private func moveRecoveryResult(_ entry: LedgerItem, reason: String) -> CleanupResult {
+        let message: String
+        switch entry.state {
+        case .returned:
+            message = "\(reason) Heft returned it to its original location."
+        case .trashed:
+            message = "\(reason) The item is still in Trash. Restore it from History."
+        default:
+            message = "\(reason) Check the entry in History, the original location, and Finder’s Trash."
+        }
+        return .init(path: entry.originalPath, message: message, item: nil)
+    }
+
     private func reconcile(_ recorded: LedgerItem) throws -> LedgerItem {
         var entry = recorded
         switch entry.state {
         case .moving:
             do {
                 let source = try checkedIdentity(entry.originalPath)
-                if source == entry.originalIdentity {
+                if source == entry.originalIdentity, entry.trashPath == nil {
                     entry.state = .failed
                 } else {
                     guard let directory = entry.moveTrashDirectory, let identity = entry.moveTrashIdentity,
                           let expected = entry.actionSnapshot,
-                          entry.originalIdentity.isDirectory || expected.rootLinks == 1,
+                          source != entry.originalIdentity,
                           try verifiedTrashDirectory(for: directory + "/item") == identity else { return entry }
-                    let paths = try FileManager.default.contentsOfDirectory(atPath: directory).map { directory + "/" + $0 }
-                    let matches = paths.filter { (try? checkedIdentity($0)) == entry.originalIdentity }
-                    guard matches.count == 1, let path = matches.first,
-                          try TrashTree.inspect(path, expected: entry.originalIdentity).sameContents(as: expected) else {
-                        return entry
+                    let path: String
+                    if let named = entry.trashPath {
+                        guard SafePath.parent(of: named) == directory else { return entry }
+                        path = named
+                    } else {
+                        guard entry.originalIdentity.isDirectory || expected.rootLinks == 1 else { return entry }
+                        let paths = try FileManager.default.contentsOfDirectory(atPath: directory).map { directory + "/" + $0 }
+                        let matches = paths.filter { (try? checkedIdentity($0)) == entry.originalIdentity }
+                        guard matches.count == 1, let match = matches.first else { return entry }
+                        path = match
                     }
+                    let found = try TrashTree.inspect(path, expected: entry.originalIdentity, expectedParent: identity)
+                    if !found.sameContents(as: expected) { entry.requiresMoveRecovery = true }
                     recordMove(&entry, at: path)
+                }
+            } catch { return recorded }
+        case .returning:
+            guard let path = entry.trashPath, let folder = entry.moveTrashIdentity,
+                  let originalParent = entry.moveSourceParentIdentity else { return entry }
+            do {
+                guard try verifiedTrashDirectory(for: path) == folder else { return entry }
+                let inTrash = try checkedIdentity(path)
+                let original = try checkedIdentity(entry.originalPath)
+                if inTrash == nil, original == entry.originalIdentity,
+                   try PathIdentity.read(SafePath.parent(of: entry.originalPath)) == originalParent {
+                    entry.state = .returned
+                } else if inTrash == entry.originalIdentity, original != entry.originalIdentity {
+                    recordMove(&entry, at: path)
+                } else {
+                    return entry
                 }
             } catch { return recorded }
         case .emptying, .restoring:
@@ -347,7 +432,7 @@ struct TrashService {
         do {
             try SafePath.checkParents(path)
             return try PathIdentity.read(path)
-        } catch let error as POSIXError where error.code == .ENOENT {
+        } catch where posixCode(of: error) == .ENOENT {
             return nil
         }
     }
@@ -364,8 +449,13 @@ struct TrashService {
     private func verifyTrashIdentity(_ item: LedgerItem, at path: String) throws {
         let folder = try verifiedTrashDirectory(for: path)
         guard let expected = item.trashedIdentity, folder.device == expected.device,
-              item.moveTrashIdentity == nil || item.moveTrashIdentity == folder,
-              try PathIdentity.read(path) == expected else {
+              item.moveTrashIdentity == nil || item.moveTrashIdentity == folder else {
+            throw OperationError("The recorded Trash folder is unavailable.")
+        }
+        guard let current = try checkedIdentity(path) else {
+            throw OperationError("The item is missing from its recorded Trash location.")
+        }
+        guard current == expected else {
             throw OperationError("The Trash path no longer refers to the recorded item.")
         }
     }
@@ -401,7 +491,7 @@ struct TrashService {
             let candidate = base + suffix + extensionText
             do {
                 _ = try PathIdentity.read(candidate)
-            } catch let error as POSIXError where error.code == .ENOENT {
+            } catch where posixCode(of: error) == .ENOENT {
                 return candidate
             }
         }
@@ -414,12 +504,27 @@ private struct TrashTree {
     private let root: Node
     private let parentIdentity: PathIdentity
 
-    static func inspect(_ path: String, expected: PathIdentity) throws -> TrashSnapshot {
-        try capture(path, expected: expected, keepChildren: false).snapshot
+    static func inspect(_ path: String, expected: PathIdentity, expectedParent: PathIdentity? = nil) throws -> TrashSnapshot {
+        try capture(path, expected: expected, expectedParent: expectedParent, keepChildren: false).snapshot
     }
 
     static func planRemoval(_ path: String, expected: PathIdentity) throws -> Self {
         try capture(path, expected: expected, keepChildren: true)
+    }
+
+    static func renameBack(from path: String, for entry: LedgerItem) throws {
+        try withParent(of: path) { trash, name in
+            try withParent(of: entry.originalPath) { original, originalName in
+                guard try Version.read(trash).identity == entry.moveTrashIdentity,
+                      try Version.read(original).identity == entry.moveSourceParentIdentity,
+                      try Version.read(trash, name: name).identity == entry.originalIdentity else {
+                    throw changed
+                }
+                guard renameatx_np(trash, name, original, originalName, UInt32(RENAME_EXCL)) == 0 else {
+                    throw posixError()
+                }
+            }
+        }
     }
 
     func remove(at path: String, progress: inout RemovalProgress,
@@ -436,13 +541,18 @@ private struct TrashTree {
         fileprivate(set) var removedAny = false
     }
 
-    private static func capture(_ path: String, expected: PathIdentity, keepChildren: Bool) throws -> Self {
+    private static func capture(
+        _ path: String, expected: PathIdentity, expectedParent: PathIdentity? = nil, keepChildren: Bool
+    ) throws -> Self {
         try withParent(of: path) { parent, name in
             let parentIdentity = try Version.read(parent).identity
             let version = try Version.read(parent, name: name)
-            guard version.identity == expected, parentIdentity.device == expected.device else { throw changed }
+            guard version.identity == expected, parentIdentity.device == expected.device,
+                  expectedParent == nil || parentIdentity == expectedParent else { throw changed }
             var scan = Scan(device: expected.device, keepChildren: keepChildren)
             let root = try scan.visit(parent: parent, name: name, version: version, isRoot: true)
+            guard try Version.read(parent, name: name) == version,
+                  try PathIdentity.read(SafePath.parent(of: path)) == parentIdentity else { throw changed }
             let snapshot = TrashSnapshot(digest: Data(scan.hash.finalize()), allocatedBytes: scan.bytes,
                                          rootChangeTime: version.changeTime, rootLinks: version.links)
             return .init(snapshot: snapshot, root: root, parentIdentity: parentIdentity)

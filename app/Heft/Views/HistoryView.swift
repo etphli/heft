@@ -130,8 +130,10 @@ struct HistoryView: View {
                     Button("Undo") { model.act(.restore(available, alongside: false)) }
                     Menu {
                         Button("Restore Alongside") { model.act(.restore(available, alongside: true)) }
-                        Button("Empty Trash…", role: .destructive) {
-                            Task { confirmation = await model.previewEmpty(available) }
+                        if available.contains(where: \.canEmpty) {
+                            Button("Empty Trash…", role: .destructive) {
+                                Task { confirmation = await model.previewEmpty(available) }
+                            }
                         }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
@@ -143,10 +145,20 @@ struct HistoryView: View {
             .disabled(model.changingFiles || model.scanning)
             DisclosureGroup("Items") {
                 ForEach(batch.items) { item in
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(reviewPath(item.originalPath)).textSelection(.enabled)
-                        Spacer()
-                        Text(item.state.label).foregroundStyle(.secondary).fixedSize()
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(reviewPath(item.originalPath)).textSelection(.enabled)
+                            Spacer()
+                            Text(item.state == .trashed && item.requiresMoveRecovery == true
+                                 ? "In Trash (restore only)" : item.state.label)
+                                .foregroundStyle(.secondary).fixedSize()
+                        }
+                        if let path = item.trashPath,
+                           [.moving, .returning, .restoring, .emptying].contains(item.state) {
+                            Text("Last known Trash path")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Text(reviewPath(path)).font(.caption).textSelection(.enabled)
+                        }
                     }
                     .padding(.vertical, 4)
                 }
@@ -170,24 +182,49 @@ struct EmptyTrashSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Permanently empty these items?").font(.title2.bold())
-            Text("Heft will permanently remove the selected files and folders in this list. This action cannot be undone.")
-                .foregroundStyle(.secondary)
-            List(request.items) { item in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(reviewPath(item.originalPath)).textSelection(.enabled)
-                    Text(reviewPath(item.trashPath)).font(.caption).foregroundStyle(.secondary)
-                    Text("\(sizeLabel(item.snapshot.allocatedBytes)) allocated").foregroundStyle(.secondary)
+            Text(request.items.isEmpty ? "No items available to empty" : "Permanently empty these items?")
+                .font(.title2.bold())
+            if !request.items.isEmpty {
+                Text("Heft will permanently remove the items listed under Ready to Empty. This action cannot be undone.")
+                    .foregroundStyle(.secondary)
+            }
+            List {
+                if !request.items.isEmpty {
+                    Section("Ready to Empty") {
+                        ForEach(request.items) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(reviewPath(item.originalPath)).textSelection(.enabled)
+                                Text(reviewPath(item.trashPath)).font(.caption).foregroundStyle(.secondary)
+                                Text("\(sizeLabel(item.snapshot.allocatedBytes)) allocated").foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 5)
+                        }
+                    }
                 }
-                .padding(.vertical, 5)
+                if !request.skipped.isEmpty {
+                    Section("Skipped") {
+                        ForEach(request.skipped) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(reviewPath(item.path)).textSelection(.enabled)
+                                Text(item.message).font(.caption).foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 5)
+                        }
+                    }
+                }
             }
             HStack {
-                Text("\(sizeLabel(totalBytes(request.items.map(\.snapshot.allocatedBytes)))) allocated")
-                    .foregroundStyle(.secondary)
+                if !request.items.isEmpty {
+                    Text("\(sizeLabel(totalBytes(request.items.map(\.snapshot.allocatedBytes)))) allocated")
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Empty Selected Items", role: .destructive, action: onConfirm)
-                    .buttonStyle(.borderedProminent).tint(.red)
+                Button(request.items.isEmpty ? "Close" : "Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                if !request.items.isEmpty {
+                    Button("Empty Selected Items", role: .destructive, action: onConfirm)
+                        .buttonStyle(.borderedProminent).tint(.red)
+                }
             }
         }
         .padding(22)

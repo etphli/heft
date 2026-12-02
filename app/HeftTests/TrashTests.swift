@@ -225,6 +225,9 @@ final class TrashTests: XCTestCase {
     func testPartialEmptyPreservesTheRemainderAndDoesNotCountAsRestored() throws {
         try withFixture { workspace, service in
             let moved = try moveFixture(workspace, with: service)
+            let other = try candidate(workspace.root.appendingPathComponent("browser-debug/build").path)
+            let otherMove = service.move([other], roots: [workspace.root.path], extraConfirmed: false) { _, _ in }
+            let otherMoved = try XCTUnwrap(otherMove.results.first?.item)
             let trash = URL(fileURLWithPath: try XCTUnwrap(moved.trashPath))
             let first = trash.appendingPathComponent("fixture.o")
             let locked = trash.appendingPathComponent("z-locked.o")
@@ -233,16 +236,22 @@ final class TrashTests: XCTestCase {
             XCTAssertEqual(chflags(locked.path, UInt32(UF_IMMUTABLE)), 0)
             defer { _ = chflags(locked.path, 0) }
 
-            let preview = try service.previewEmpty([moved.id])
-            let result = try XCTUnwrap(service.empty(preview).first)
+            let preview = try service.previewEmpty([moved.id, otherMoved.id])
+            let results = service.empty(preview)
+            let result = try XCTUnwrap(results.first { $0.path == moved.originalPath })
+            let otherResult = try XCTUnwrap(results.first { $0.path == otherMoved.originalPath })
+            XCTAssertEqual(otherResult.item?.state, .emptied)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(otherMoved.trashPath)))
             XCTAssertFalse(result.succeeded)
             XCTAssertNil(result.reviewedBytes)
             XCTAssertTrue(result.partiallyEmptied)
             XCTAssertTrue(result.message.contains("removed some files"))
             XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
             XCTAssertEqual(try Data(contentsOf: locked), contents)
-            XCTAssertEqual(try service.entries().first?.state, .emptying)
-            XCTAssertThrowsError(try service.previewEmpty([moved.id]))
+            XCTAssertEqual(try service.entries().first { $0.id == moved.id }?.state, .emptying)
+            let fresh = try service.previewEmpty([moved.id])
+            XCTAssertTrue(fresh.items.isEmpty)
+            XCTAssertEqual(fresh.skipped.map(\.path), [moved.originalPath])
             XCTAssertFalse(try XCTUnwrap(service.restore([moved.id], alongside: false).first).succeeded)
             XCTAssertFalse(FileManager.default.fileExists(atPath: moved.originalPath))
             XCTAssertEqual(try Data(contentsOf: locked), contents)
@@ -339,7 +348,9 @@ final class TrashTests: XCTestCase {
             let contents = Data("Keep me".utf8)
             try contents.write(to: personal)
             XCTAssertEqual(try service.entries().first?.state, .emptying)
-            XCTAssertThrowsError(try service.previewEmpty([item.id]))
+            let fresh = try service.previewEmpty([item.id])
+            XCTAssertTrue(fresh.items.isEmpty)
+            XCTAssertEqual(fresh.skipped.map(\.path), [item.originalPath])
             XCTAssertEqual(try Data(contentsOf: personal), contents)
         }
     }
@@ -356,6 +367,174 @@ final class TrashTests: XCTestCase {
             XCTAssertFalse(try XCTUnwrap(results.results.first).succeeded)
             XCTAssertTrue(try PathIdentity.read(artifact.path).isSymlink)
             XCTAssertEqual(try service.ledger.entries().first?.state, .failed)
+        }
+    }
+
+    func testRecheckRejectsChildAddedBeforeValidatorReturns() throws {
+        try withFixture { workspace, service in
+            let artifact = workspace.root.appendingPathComponent("indexer/target")
+            let item = try candidate(artifact.path)
+            let added = artifact.appendingPathComponent("personal.txt")
+            let contents = Data("Keep me".utf8)
+            let report = service.move([item], roots: [workspace.root.path], extraConfirmed: false) { _, _ in
+                try contents.write(to: added)
+            }
+
+            let result = try XCTUnwrap(report.results.first)
+            XCTAssertFalse(result.succeeded)
+            XCTAssertEqual(try Data(contentsOf: added), contents)
+            XCTAssertEqual(try service.entries().first?.state, .failed)
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: workspace.trash.path).isEmpty)
+        }
+    }
+
+    func testFreshEmptyPreviewReviewsOtherItemsAfterMissingOrReplacedTrashPath() throws {
+        try withFixture { workspace, service in
+            let fourth = workspace.root.appendingPathComponent("fourth")
+            try FileManager.default.createDirectory(at: fourth, withIntermediateDirectories: false)
+            let paths = ["indexer/target", "browser-debug/build", "browser-release/build", "fourth"]
+            let candidates = try paths.map { try candidate(workspace.root.appendingPathComponent($0).path) }
+            let report = service.move(candidates, roots: [workspace.root.path], extraConfirmed: false) { _, _ in }
+            let moved = report.results.compactMap(\.item)
+            guard moved.count == 4 else { return XCTFail("Expected four moved items.") }
+            let missing = try XCTUnwrap(moved.first?.trashPath)
+            let replaced = try XCTUnwrap(moved.dropFirst().first?.trashPath)
+            try SafePath.renameExclusively(missing, to: workspace.location.appendingPathComponent("missing").path)
+            try SafePath.renameExclusively(replaced, to: workspace.location.appendingPathComponent("replaced").path)
+            let contents = Data("Keep me".utf8)
+            try contents.write(to: URL(fileURLWithPath: replaced))
+
+            let preview = try service.previewEmpty(moved.map(\.id))
+            XCTAssertEqual(preview.items.map(\.id), moved.suffix(2).map(\.id))
+            XCTAssertEqual(preview.skipped.map(\.path), moved.prefix(2).map(\.originalPath))
+            XCTAssertTrue(preview.skipped[0].message.contains("missing"))
+            XCTAssertTrue(preview.skipped[1].message.contains("no longer refers"))
+            let stale = URL(fileURLWithPath: try XCTUnwrap(moved[2].trashPath)).appendingPathComponent("personal.txt")
+            try contents.write(to: stale)
+            let results = service.empty(preview)
+            XCTAssertEqual(results.count, 4)
+            XCTAssertEqual(Set(results.filter { !$0.succeeded }.map(\.path)), Set(moved.prefix(3).map(\.originalPath)))
+            XCTAssertTrue(results.contains { $0.path == moved.last?.originalPath && $0.succeeded })
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: replaced)), contents)
+            XCTAssertEqual(try Data(contentsOf: stale), contents)
+            XCTAssertEqual(try service.ledger.item(id: moved[0].id)?.state, .trashed)
+            XCTAssertEqual(try service.ledger.item(id: moved[1].id)?.state, .trashed)
+            XCTAssertEqual(try service.ledger.item(id: moved[2].id)?.state, .trashed)
+            XCTAssertEqual(try service.ledger.item(id: moved[3].id)?.state, .emptied)
+        }
+    }
+
+    func testChangedMoveReturnsItemWithAddedChildUsingNamedTrashAccess() throws {
+        try withFixture { workspace, service in
+            let artifact = workspace.root.appendingPathComponent("indexer/target")
+            let contents = Data("Keep me".utf8)
+            var racing = service
+            racing.afterMovingFixturePath = { destination in
+                try contents.write(to: URL(fileURLWithPath: destination).appendingPathComponent("personal.txt"))
+            }
+            XCTAssertEqual(chmod(workspace.trash.path, 0o300), 0)
+            defer { _ = chmod(workspace.trash.path, 0o700) }
+
+            let item = try candidate(artifact.path)
+            let report = racing.move([item], roots: [workspace.root.path], extraConfirmed: false) { _, _ in }
+            let result = try XCTUnwrap(report.results.first)
+            XCTAssertFalse(result.succeeded)
+            XCTAssertTrue(result.message.contains("returned it"), result.message)
+            XCTAssertEqual(try Data(contentsOf: artifact.appendingPathComponent("personal.txt")), contents)
+            let entry = try XCTUnwrap(service.entries().first)
+            XCTAssertEqual(entry.state, .returned)
+            XCTAssertEqual(try PathIdentity.read(artifact.path), entry.originalIdentity)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(entry.trashPath)))
+        }
+    }
+
+    func testMoveReturnsVerifiedDirectoryWhenDescendantCannotBeInspected() throws {
+        guard geteuid() != 0 else { throw XCTSkip("Root can inspect the restricted fixture directory.") }
+        try withFixture { workspace, service in
+            let artifact = workspace.root.appendingPathComponent("indexer/target")
+            let restricted = artifact.appendingPathComponent("restricted")
+            try FileManager.default.createDirectory(at: restricted, withIntermediateDirectories: false)
+            let contents = Data("Keep me".utf8)
+            try contents.write(to: restricted.appendingPathComponent("personal.txt"))
+            var trashChild: String?
+            var racing = service
+            racing.afterMovingFixturePath = { destination in
+                let path = destination + "/restricted"
+                trashChild = path
+                XCTAssertEqual(chmod(path, 0), 0)
+                XCTAssertThrowsError(try FileManager.default.contentsOfDirectory(atPath: path))
+            }
+            defer {
+                _ = chmod(restricted.path, 0o700)
+                if let trashChild { _ = chmod(trashChild, 0o700) }
+            }
+
+            let item = try candidate(artifact.path)
+            let report = racing.move([item], roots: [workspace.root.path], extraConfirmed: false) { _, _ in }
+            let result = try XCTUnwrap(report.results.first)
+            XCTAssertFalse(result.succeeded)
+            XCTAssertTrue(result.message.contains("returned it"), result.message)
+            let entry = try XCTUnwrap(service.ledger.entries().first)
+            XCTAssertEqual(entry.state, .returned)
+            XCTAssertEqual(try PathIdentity.read(artifact.path), entry.originalIdentity)
+            XCTAssertEqual(chmod(restricted.path, 0o700), 0)
+            XCTAssertEqual(try Data(contentsOf: restricted.appendingPathComponent("personal.txt")), contents)
+        }
+    }
+
+    func testChangedMoveWithOccupiedOriginalCanOnlyBeRestored() throws {
+        try withFixture { workspace, service in
+            let artifact = workspace.root.appendingPathComponent("indexer/target")
+            let contents = Data("Keep me".utf8)
+            var racing = service
+            racing.afterMovingFixturePath = { destination in
+                try contents.write(to: URL(fileURLWithPath: destination).appendingPathComponent("personal.txt"))
+                try contents.write(to: artifact)
+            }
+            let item = try candidate(artifact.path)
+            let report = racing.move([item], roots: [workspace.root.path], extraConfirmed: false) { _, _ in }
+            let result = try XCTUnwrap(report.results.first)
+            XCTAssertFalse(result.succeeded)
+            XCTAssertTrue(result.message.contains("Restore it from History"), result.message)
+            XCTAssertEqual(try Data(contentsOf: artifact), contents)
+            let entry = try XCTUnwrap(service.entries().first)
+            XCTAssertEqual(entry.state, .trashed)
+            let preview = try service.previewEmpty([entry.id])
+            XCTAssertTrue(preview.items.isEmpty)
+            XCTAssertEqual(preview.skipped.map(\.path), [entry.originalPath])
+            XCTAssertFalse(try XCTUnwrap(service.restore([entry.id], alongside: false).first).succeeded)
+            XCTAssertFalse(try XCTUnwrap(service.entries().first).canEmpty)
+
+            let restored = try XCTUnwrap(service.restore([entry.id], alongside: true).first?.item)
+            let path = try XCTUnwrap(restored.restoredPath)
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path).appendingPathComponent("personal.txt")), contents)
+            XCTAssertEqual(try Data(contentsOf: artifact), contents)
+        }
+    }
+
+    func testUnverifiedHandoverKeepsNamedEntryForHistoryRecovery() throws {
+        try withFixture { workspace, service in
+            let artifact = workspace.root.appendingPathComponent("indexer/target")
+            let displaced = workspace.location.appendingPathComponent("displaced")
+            let contents = Data("Keep me".utf8)
+            var racing = service
+            racing.afterMovingFixturePath = { destination in
+                try SafePath.renameExclusively(destination, to: displaced.path)
+                try contents.write(to: URL(fileURLWithPath: destination))
+            }
+            let item = try candidate(artifact.path)
+            let report = racing.move([item], roots: [workspace.root.path], extraConfirmed: false) { _, _ in }
+            XCTAssertFalse(try XCTUnwrap(report.results.first).succeeded)
+            let entry = try XCTUnwrap(service.entries().first)
+            XCTAssertEqual(entry.state, .moving)
+            XCTAssertNotNil(entry.actionSnapshot)
+            let path = try XCTUnwrap(entry.trashPath)
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), contents)
+            XCTAssertEqual(try PathIdentity.read(displaced.path), entry.originalIdentity)
+            XCTAssertTrue(try service.previewEmpty([entry.id]).items.isEmpty)
+            try SafePath.renameExclusively(path, to: workspace.location.appendingPathComponent("replacement").path)
+            try SafePath.renameExclusively(displaced.path, to: path)
+            XCTAssertEqual(try service.entries().first?.state, .trashed)
         }
     }
 
