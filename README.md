@@ -22,6 +22,8 @@ cargo run --release -p heft-cli -- recommend ~/Projects --json
 cargo run --release -p heft-cli -- explain ~/Projects/example/target --json
 ```
 
+For an interactive Xcode build, run `scripts/build-core.sh`, open [Heft.xcodeproj](app/Heft.xcodeproj), and select the shared Heft scheme on My Mac. The project is generated from [project.yml](app/project.yml) with XcodeGen.
+
 To build the app and a checksummed disk image on Apple Silicon, run the packaging script from the repository root.
 
 ```sh
