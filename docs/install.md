@@ -3,7 +3,7 @@
 The disk image targets Apple Silicon Macs running macOS 14 or later.
 
 1. Download the `.dmg` and its matching `.sha256` file from the same [GitHub release](https://github.com/etphli/heft/releases).
-2. Open Terminal in the download folder and run `shasum -a 256 -c Heft-0.1.0-arm64.dmg.sha256` for version 0.1.0. The result should end in `OK`.
+2. Open Terminal in the download folder and run `shasum -a 256 -c Heft-0.1.1-arm64.dmg.sha256` for version 0.1.1. The result should end in `OK`.
 3. Open the disk image, drag Heft into Applications, and eject the image.
 4. Launch Heft. The app uses an ad-hoc signature and lacks Apple notarization. If macOS asks for approval, review the publisher and checksum before using the per-app approval in System Settings → Privacy & Security. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
@@ -15,4 +15,4 @@ Open **Heft → Settings** to choose the folders to include, then select **Scan 
 
 ## Homebrew
 
-Version 0.1.0 ships as a disk image. A future Homebrew cask can point to a versioned GitHub release and pin its SHA-256 checksum once Developer ID signing and notarization are in place.
+Version 0.1.1 ships as a disk image. A future Homebrew cask can point to a versioned GitHub release and pin its SHA-256 checksum once Developer ID signing and notarization are in place.

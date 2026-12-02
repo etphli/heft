@@ -78,7 +78,7 @@ jobs:
 
           Download the disk image and its matching SHA-256 file. Verify the checksum, open the image and drag Heft into Applications. Heft targets macOS 14 or later. This build uses ad-hoc signing and has no Apple notarization.
 
-          [Installation and first scan](https://github.com/etphli/heft/blob/main/docs/install.md) · [Watch the two product films](https://etphli.github.io/heft/)
           EOF
+          printf '\n[Installation and first scan](https://github.com/%s/blob/%s/docs/install.md) · [Watch the two product films](https://etphli.github.io/heft/)\n' "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> "$RUNNER_TEMP/release.md"
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Heft ${GITHUB_REF_NAME#v} for macOS" --notes-file "$RUNNER_TEMP/release.md" --generate-notes
