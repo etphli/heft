@@ -106,8 +106,6 @@ public final class MapController: NSObject, ObservableObject {
         if let renderer {
             let v = HeftMapView(frame: CGRect(x: 0, y: 0, width: 800, height: 500), device: renderer.device)
             v.colorPixelFormat = renderer.colorFormat
-            v.depthStencilPixelFormat = renderer.depthFormat
-            v.sampleCount = renderer.sampleCount
             v.isPaused = true
             v.enableSetNeedsDisplay = true
             v.preferredFramesPerSecond = 120
@@ -514,7 +512,7 @@ extension MapController: MTKViewDelegate {
     }
 
     private func drawFrame(in view: MTKView) {
-        guard let renderer, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+        guard let renderer, let drawable = view.currentDrawable, let pass = renderer.framePass(output: drawable.texture),
               let cb = renderer.queue.makeCommandBuffer() else { return }
         stepAnimation()
         cb.label = "HeftMap.frame"

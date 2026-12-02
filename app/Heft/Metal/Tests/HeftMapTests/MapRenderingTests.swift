@@ -23,6 +23,41 @@ struct MapRenderingTests {
         return c
     }
 
+    @Test(arguments: [1, 4])
+    func frameTargetsUseTransientStorageAndFollowDrawableSize(requestedSamples: Int) throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = try MapRenderer(device: device, sampleCount: requestedSamples)
+        let storage: MTLStorageMode = device.supportsFamily(.apple1) ? .memoryless : .private
+        var firstDepth: MTLTexture?
+
+        for height in [32, 32, 64] {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: renderer.colorFormat, width: 32, height: height, mipmapped: false)
+            descriptor.usage = .renderTarget
+            let output = try #require(device.makeTexture(descriptor: descriptor))
+            let pass = try #require(renderer.framePass(output: output))
+            let depth = try #require(pass.depthAttachment.texture)
+            #expect(depth.height == height)
+            #expect(depth.storageMode == storage)
+            #expect(depth.sampleCount == renderer.sampleCount)
+            if let firstDepth {
+                #expect((depth === firstDepth) == (height == firstDepth.height))
+            } else {
+                firstDepth = depth
+            }
+
+            let color = try #require(pass.colorAttachments[0])
+            if renderer.sampleCount > 1 {
+                #expect(color.texture?.storageMode == storage)
+                #expect(color.resolveTexture === output)
+                #expect(color.storeAction == .multisampleResolve)
+            } else {
+                #expect(color.texture === output)
+                #expect(color.storeAction == .store)
+            }
+        }
+    }
+
     // MARK: Picking
 
     @Test func flatPickingIsExactAtBoxEdges() throws {

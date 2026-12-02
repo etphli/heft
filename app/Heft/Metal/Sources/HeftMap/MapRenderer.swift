@@ -70,11 +70,13 @@ final class MapRenderer {
     private let colorPipeline: MTLRenderPipelineState
     private let pickPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
+    private let transientStorageMode: MTLStorageMode
 
     private(set) var layout = MapLayout.empty
     private var geometryBuffer: MTLBuffer?
     private var categoryBuffer: MTLBuffer?
     private var emphasisBuffer: MTLBuffer?
+    private var frameTargets: (color: MTLTexture?, depth: MTLTexture)?
     private var pickTargets: (color: MTLTexture, depth: MTLTexture)?
     private let pickReadback: MTLBuffer
 
@@ -84,6 +86,7 @@ final class MapRenderer {
 
     init(device: MTLDevice, sampleCount: Int = 4) throws {
         self.device = device
+        transientStorageMode = device.supportsFamily(.apple1) ? .memoryless : .private
         guard let queue = device.makeCommandQueue() else { throw MapRendererError.noDevice }
         self.queue = queue
         self.sampleCount = device.supportsTextureSampleCount(sampleCount) ? sampleCount : 1
@@ -222,6 +225,37 @@ final class MapRenderer {
         }
     }
 
+    func framePass(output: MTLTexture) -> MTLRenderPassDescriptor? {
+        let w = output.width, h = output.height
+        if frameTargets?.depth.width != w || frameTargets?.depth.height != h {
+            // Only the resolved color survives the pass. Apple GPUs keep transient
+            // color and depth in tile memory.
+            func target(_ format: MTLPixelFormat) -> MTLTexture? {
+                let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: format, width: w, height: h, mipmapped: false)
+                descriptor.textureType = sampleCount > 1 ? .type2DMultisample : .type2D
+                descriptor.sampleCount = sampleCount
+                descriptor.usage = .renderTarget
+                descriptor.storageMode = transientStorageMode
+                return device.makeTexture(descriptor: descriptor)
+            }
+            let color = sampleCount > 1 ? target(colorFormat) : nil
+            guard let depth = target(depthFormat), sampleCount == 1 || color != nil else { return nil }
+            frameTargets = (color, depth)
+        }
+        guard let targets = frameTargets else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = targets.color ?? output
+        if targets.color != nil {
+            pass.colorAttachments[0].resolveTexture = output
+            pass.colorAttachments[0].storeAction = .multisampleResolve
+        } else {
+            pass.colorAttachments[0].storeAction = .store
+        }
+        pass.depthAttachment.texture = targets.depth
+        return pass
+    }
+
     // MARK: Picking
 
     private func pickTargets(width: Int, height: Int) -> (color: MTLTexture, depth: MTLTexture) {
@@ -231,7 +265,7 @@ final class MapRenderer {
         c.storageMode = .private
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: depthFormat, width: width, height: height, mipmapped: false)
         d.usage = [.renderTarget]
-        d.storageMode = .private
+        d.storageMode = transientStorageMode
         let t = (device.makeTexture(descriptor: c)!, device.makeTexture(descriptor: d)!)
         pickTargets = t
         return t
@@ -294,30 +328,8 @@ final class MapRenderer {
         let resolve = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: colorFormat, width: w, height: h, mipmapped: false)
         resolve.usage = [.renderTarget, .shaderRead]
         resolve.storageMode = .shared
-        guard let output = device.makeTexture(descriptor: resolve) else { return nil }
-
-        let pass = MTLRenderPassDescriptor()
-        if sampleCount > 1 {
-            let ms = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: colorFormat, width: w, height: h, mipmapped: false)
-            ms.textureType = .type2DMultisample
-            ms.sampleCount = sampleCount
-            ms.usage = [.renderTarget]
-            ms.storageMode = .private
-            pass.colorAttachments[0].texture = device.makeTexture(descriptor: ms)
-            pass.colorAttachments[0].resolveTexture = output
-            pass.colorAttachments[0].storeAction = .multisampleResolve
-        } else {
-            pass.colorAttachments[0].texture = output
-            pass.colorAttachments[0].storeAction = .store
-        }
-        let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: depthFormat, width: w, height: h, mipmapped: false)
-        dd.textureType = sampleCount > 1 ? .type2DMultisample : .type2D
-        dd.sampleCount = sampleCount
-        dd.usage = [.renderTarget]
-        dd.storageMode = .private
-        pass.depthAttachment.texture = device.makeTexture(descriptor: dd)
-
-        guard let cb = queue.makeCommandBuffer() else { return nil }
+        guard let output = device.makeTexture(descriptor: resolve), let pass = framePass(output: output),
+              let cb = queue.makeCommandBuffer() else { return nil }
         encodeFrame(state, pass: pass, viewSize: viewSize, commandBuffer: cb)
         cb.commit()
         cb.waitUntilCompleted()
@@ -334,47 +346,26 @@ final class MapRenderer {
 
     /// Times `frames` offscreen colour frames; returns GPU milliseconds per frame.
     func benchmark(_ state: MapFrameState, pixelSize: CGSize, frames: Int) -> [Double] {
+        let w = Int(pixelSize.width), h = Int(pixelSize.height)
+        guard w > 0, h > 0 else { return [] }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: colorFormat, width: w, height: h, mipmapped: false)
+        descriptor.usage = .renderTarget
+        descriptor.storageMode = .private
+        guard let output = device.makeTexture(descriptor: descriptor), let pass = framePass(output: output)
+        else { return [] }
+        let viewSize = CGSize(width: pixelSize.width / 2, height: pixelSize.height / 2)
         var times: [Double] = []
         for i in 0..<frames {
+            guard let cb = queue.makeCommandBuffer() else { break }
             var s = state
             s.camera.yaw += Float(i) * 0.01   // keep work realistic: camera moving
-            _ = renderImageGPUOnly(s, pixelSize: pixelSize, into: &times)
+            encodeFrame(s, pass: pass, viewSize: viewSize, commandBuffer: cb)
+            cb.commit()
+            cb.waitUntilCompleted()
+            times.append((cb.gpuEndTime - cb.gpuStartTime) * 1000)
         }
         return times
-    }
-
-    private var benchTargets: MTLRenderPassDescriptor?
-    private func renderImageGPUOnly(_ state: MapFrameState, pixelSize: CGSize, into times: inout [Double]) -> Bool {
-        let w = Int(pixelSize.width), h = Int(pixelSize.height)
-        if benchTargets?.colorAttachments[0].texture?.width != w {
-            let pass = MTLRenderPassDescriptor()
-            let ms = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: colorFormat, width: w, height: h, mipmapped: false)
-            ms.textureType = sampleCount > 1 ? .type2DMultisample : .type2D
-            ms.sampleCount = sampleCount
-            ms.usage = [.renderTarget]
-            ms.storageMode = .private
-            let rs = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: colorFormat, width: w, height: h, mipmapped: false)
-            rs.usage = [.renderTarget]
-            rs.storageMode = .private
-            pass.colorAttachments[0].texture = device.makeTexture(descriptor: ms)
-            if sampleCount > 1 {
-                pass.colorAttachments[0].resolveTexture = device.makeTexture(descriptor: rs)
-                pass.colorAttachments[0].storeAction = .multisampleResolve
-            }
-            let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: depthFormat, width: w, height: h, mipmapped: false)
-            dd.textureType = ms.textureType
-            dd.sampleCount = sampleCount
-            dd.usage = [.renderTarget]
-            dd.storageMode = .private
-            pass.depthAttachment.texture = device.makeTexture(descriptor: dd)
-            benchTargets = pass
-        }
-        guard let pass = benchTargets, let cb = queue.makeCommandBuffer() else { return false }
-        encodeFrame(state, pass: pass, viewSize: CGSize(width: w / 2, height: h / 2), commandBuffer: cb)
-        cb.commit()
-        cb.waitUntilCompleted()
-        times.append((cb.gpuEndTime - cb.gpuStartTime) * 1000)
-        return true
     }
 }
 
