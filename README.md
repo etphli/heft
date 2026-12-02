@@ -10,11 +10,30 @@ The native app is designed to run with Hardened Runtime outside App Sandbox. mac
 
 ## Build from source
 
-Use a stable Rust toolchain and the macOS Command Line Tools or Xcode.
+For the CLI, install stable Rust and the macOS Command Line Tools. Building the native app also requires full Xcode and its Swift toolchain.
 
 ```sh
 cargo test --workspace
-cargo run -p heft-cli -- --version
+cargo run --release -p heft-cli -- top ~/Downloads -n 10
+cargo run --release -p heft-cli -- scan ~/Downloads --json
 ```
+
+To build the app and a checksummed disk image on Apple Silicon, run the packaging script from the repository root.
+
+```sh
+scripts/package-macos.sh
+scripts/check-image.sh dist/Heft-0.1.0-arm64.dmg
+```
+
+The packaging script generates Swift bindings from the Rust library, links the native executable, assembles its resources, verifies the signature, and checks the disk image. For installation and Gatekeeper details, see the [installation guide](docs/install.md).
+
+## Measuring a scan
+
+```sh
+scripts/benchmark-scan.sh ~/Downloads
+scripts/benchmark-scan.sh --million
+```
+
+The second command creates a disposable million-file tree and reports two successive scans, wall time, throughput, peak resident memory, and unreadable locations. Run it on a volume with space for the temporary files and filesystem metadata.
 
 Licensed under MIT OR Apache-2.0.

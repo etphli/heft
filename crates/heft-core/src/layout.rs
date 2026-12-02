@@ -105,6 +105,34 @@ pub fn layout(
     boxes
 }
 
+/// Alternate height encodings. `layout` already supplies age as its default.
+pub enum HeightMetric<'a> {
+    FileCount,
+    /// Positive changes in allocated bytes, keyed by the normalized display path
+    /// recorded in history. An unsampled node stays flat.
+    Growth(&'a std::collections::HashMap<String, u64>),
+}
+
+pub fn apply_height_metric(tree: &ScanTree, boxes: &mut [LayoutBox], metric: HeightMetric<'_>) {
+    let mut maximum = 0_f32;
+    for item in boxes.iter_mut() {
+        let value = match metric {
+            HeightMetric::FileCount => tree.node(item.node_id).map(|node| node.file_count),
+            HeightMetric::Growth(samples) => tree
+                .node_path(item.node_id)
+                .and_then(|path| samples.get(path.to_str()?).copied()),
+        }
+        .unwrap_or_default();
+        item.height = (value as f64).ln_1p() as f32;
+        maximum = maximum.max(item.height);
+    }
+    if maximum > 0. {
+        for item in boxes {
+            item.height /= maximum;
+        }
+    }
+}
+
 fn squarify(items: &[(NodeId, u128)], width: f64, height: f64, total: u128) -> Vec<LayoutBox> {
     let mut result = Vec::with_capacity(items.len());
     let mut x = 0.;
@@ -187,6 +215,21 @@ mod tests {
         assert_eq!(limited.len(), 2);
         assert_eq!(tree.node(limited[0].node_id).unwrap().name, "c");
         assert_eq!(limited[1].node_id, OTHER);
+        let mut counted = limited.clone();
+        apply_height_metric(&tree, &mut counted, HeightMetric::FileCount);
+        assert_eq!(counted[0].height, 1.);
+        assert_eq!(counted[1].height, 0.);
+        let growth = [(
+            tree.node_path(counted[0].node_id)
+                .unwrap()
+                .display()
+                .to_string(),
+            100,
+        )]
+        .into();
+        apply_height_metric(&tree, &mut counted, HeightMetric::Growth(&growth));
+        assert_eq!(counted[0].height, 1.);
+        assert_eq!(counted[1].height, 0.);
         let tiny = layout(&tree, id, 1., 1., 100, 1.);
         assert_eq!(tiny.len(), 1);
         assert_eq!(tiny[0].node_id, OTHER);
