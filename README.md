@@ -16,6 +16,8 @@ For the CLI, install stable Rust and the macOS Command Line Tools. Building the 
 cargo test --workspace
 cargo run --release -p heft-cli -- top ~/Downloads -n 10
 cargo run --release -p heft-cli -- scan ~/Downloads --json
+cargo run --release -p heft-cli -- recommend ~/Projects --json
+cargo run --release -p heft-cli -- explain ~/Projects/example/target --json
 ```
 
 To build the app and a checksummed disk image on Apple Silicon, run the packaging script from the repository root.
@@ -34,16 +36,19 @@ scripts/benchmark-scan.sh ~/Downloads
 scripts/benchmark-scan.sh --million
 ```
 
-The second command creates a disposable million-file tree and reports two successive scans, wall time, throughput, peak resident memory, and unreadable locations. Run it on a volume with space for the temporary files and filesystem metadata.
+The second command creates a disposable million-file tree and reports wall time, throughput, peak resident memory, and unreadable directory counts for two scans. The generator stops if the volume has less than 384 MiB free.
+
+The scanner fixture compares allocated bytes with `du -ks`, allowing less than 1 KiB for output rounding. If `du` reports a path-length error, the test adds the known 4 KiB allocated by the file beyond its path limit.
 
 Measured on an Apple M1 running macOS 26.7.3, using release builds.
 
-| Read-only workload | Wall time | Peak CLI memory |
-| --- | ---: | ---: |
-| Generated million-file tree, first scan | 4.76 s | 86.5 MiB |
-| Same tree, repeat scan | 3.33 s | 81.1 MiB |
-| Home folder, 1,521,165 entries including 1,283,334 files | 9.93 s | 159.2 MiB |
+| Read-only workload | Wall time | Peak CLI memory | Files per scan second |
+| --- | ---: | ---: | ---: |
+| Generated million-file tree, first scan | 4.76 s | 86.5 MiB | 325,860 |
+| Same tree, repeat scan | 3.33 s | 81.1 MiB | 304,100 |
+| Home folder, initial scanner, 1.28 million files | 9.93 s | 159.2 MiB | 134,701 |
+| Home folder, with inode tracking for subtree refresh, 1.29 million files | 20.95 s | 101.3 MiB | 63,172 |
 
-The home scan recorded 162 unreadable directories. A separate test laid out 20,000 files in 2.21 ms after indexing. That measurement covers tile geometry. Run it with `cargo test --release -p heft-core --test map_benchmark -- --ignored --nocapture`.
+Both home runs recorded 162 unreadable directories. The million-file measurements were taken before adding inode tracking. The rerun stopped at the disk-space guard during fixture generation. A separate test laid out 20,000 files in 2.21 ms after indexing. That measurement covers tile geometry. Run it with `cargo test --release -p heft-core --test map_benchmark -- --ignored --nocapture`.
 
 Licensed under MIT OR Apache-2.0.

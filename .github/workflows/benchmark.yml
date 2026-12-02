@@ -1,5 +1,11 @@
 name: Million-file benchmark
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'crates/heft-core/src/scan/**'
+      - 'scripts/benchmark-scan.sh'
+      - '.github/workflows/benchmark.yml'
 
 permissions:
   contents: read

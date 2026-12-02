@@ -2,7 +2,7 @@ name: macOS app
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
 
 permissions:
@@ -23,7 +23,10 @@ jobs:
       - name: Verify Swift bridge against the packaged core
         run: swift test --package-path app/HeftKit
       - name: Test cleanup and history on disposable fixtures
-        run: HEFT_FIXTURE_BUILD=1 swift test --package-path app
+        env:
+          HEFT_FIXTURE_BUILD: "1"
+          HEFT_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/heft-screens
+        run: swift test --package-path app
       - name: Test Metal map
         run: swift test --package-path app/Heft/Metal
       - name: Launch installed copy

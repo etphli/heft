@@ -1,0 +1,179 @@
+import Charts
+import SwiftUI
+
+struct HistoryView: View {
+    let model: HeftModel
+    @State private var confirmation: EmptyPreview?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let report = model.report {
+                CleanupResultView(report: report) { model.report = nil }
+            }
+            if model.changingFiles {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Working on the selected items and measuring free space…")
+                    Spacer()
+                }
+                .padding(.horizontal, 22).padding(.vertical, 10)
+            }
+            List {
+                Section("Free space over time") {
+                    if model.history.volumes.count < 2 {
+                        Text("Heft needs two volume readings to draw the chart.").foregroundStyle(.secondary)
+                    } else {
+                        capacityChart
+                    }
+                }
+                Section("Folder growth since the previous scan") {
+                    if model.history.growth.isEmpty {
+                        Text("Growth appears after two scans of the same folders.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(model.history.growth.prefix(10)) { folder in
+                        HStack {
+                            Text(reviewPath(folder.path)).lineLimit(1).truncationMode(.middle).help(folder.path)
+                            Spacer()
+                            Text("+\(sizeLabel(folder.added))").monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("Cleanup ledger") {
+                    if model.entries.isEmpty {
+                        Text("Moved items and their restore status appear here.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(batches, id: \.id) { batch in
+                        batchRow(batch)
+                    }
+                    if model.hasEarlierEntries {
+                        Button("Load Earlier Items") { Task { await model.refreshEntries(older: true) } }
+                    }
+                }
+            }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+        }
+        .task { await model.refreshHistory() }
+        .sheet(item: $confirmation) { request in
+            EmptySheet(request: request) {
+                confirmation = nil
+                model.act(.empty, on: request.items)
+            }
+        }
+    }
+
+    private var capacityChart: some View {
+        let samples = model.history.volumes
+        let stride = max(1, samples.count / 450)
+        let plotted = samples.enumerated().filter { $0.offset % stride == 0 || $0.offset == samples.count - 1 }
+        return Chart(plotted.map(\.element), id: \.date) { sample in
+            LineMark(x: .value("Date", sample.date), y: .value("Free now", sample.free))
+                .foregroundStyle(HeftColor.accent)
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { value in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let bytes = value.as(Int64.self) { Text(sizeLabel(UInt64(clamping: bytes))) }
+                }
+            }
+        }
+        .frame(height: 138)
+        .padding(.vertical, 10)
+        .accessibilityLabel("Strictly free volume space over time")
+    }
+
+    private var batches: [Batch] {
+        let groups = Dictionary(grouping: model.entries, by: \.batch)
+        var seen = Set<UUID>()
+        return model.entries.compactMap {
+            guard seen.insert($0.batch).inserted, let items = groups[$0.batch] else { return nil }
+            return Batch(id: $0.batch, date: $0.date, items: items)
+        }
+    }
+
+    private func batchRow(_ batch: Batch) -> some View {
+        let available = batch.items.filter { $0.state == .trashed }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(batch.date.formatted(date: .abbreviated, time: .shortened)).fontWeight(.medium)
+                    Text("\(batch.items.count) items, \(sizeLabel(totalBytes(batch.items.map(\.allocatedBytes)))) allocated")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if !available.isEmpty {
+                    Button("Undo") { model.act(.restore, on: available) }
+                    Menu {
+                        Button("Restore Alongside") { model.act(.restoreAlongside, on: available) }
+                        Button("Empty Trash…", role: .destructive) { confirmation = .init(items: available) }
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                    }
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+            }
+            .disabled(model.changingFiles || model.scanning)
+            DisclosureGroup("Items") {
+                ForEach(batch.items) { item in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(reviewPath(item.originalPath)).textSelection(.enabled)
+                        Spacer()
+                        Text(item.state.label).foregroundStyle(.secondary).fixedSize()
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .font(.callout)
+        }
+        .padding(.vertical, 6)
+    }
+
+    private struct Batch: Identifiable {
+        let id: UUID
+        let date: Date
+        let items: [LedgerItem]
+    }
+
+    private struct EmptyPreview: Identifiable {
+        let id = UUID()
+        let items: [LedgerItem]
+    }
+
+    private struct EmptySheet: View {
+        let request: EmptyPreview
+        let onConfirm: () -> Void
+        @Environment(\.dismiss) private var dismiss
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Permanently empty these items?").font(.title2.bold())
+                Text("Heft will permanently remove the selected files and folders in this list. This action cannot be undone.")
+                    .foregroundStyle(.secondary)
+                List(request.items) { item in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(reviewPath(item.originalPath)).textSelection(.enabled)
+                        if let path = item.trashPath {
+                            Text(reviewPath(path)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("\(sizeLabel(item.allocatedBytes)) allocated").foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 5)
+                }
+                HStack {
+                    Text("\(sizeLabel(totalBytes(request.items.map(\.allocatedBytes)))) allocated")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                    Button("Empty Selected Items", role: .destructive, action: onConfirm)
+                        .buttonStyle(.borderedProminent).tint(.red)
+                }
+            }
+            .padding(22)
+            .frame(width: 660, height: 355)
+        }
+    }
+}
