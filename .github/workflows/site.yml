@@ -23,8 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Stage the public website
+        run: |
+          test -s site/index.html
+          mkdir -p "$RUNNER_TEMP/heft-site"
+          rsync -a --exclude '/tools/' --exclude '.DS_Store' site/ "$RUNNER_TEMP/heft-site/"
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: ${{ runner.temp }}/heft-site
       - id: deploy
         uses: actions/deploy-pages@v4
