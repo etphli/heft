@@ -14,7 +14,8 @@ struct MapBrowser: View {
     @State private var inspection: MapInspection?
     @State private var explorerLayout = ExplorerLayout.map
     #if HEFT_MAP
-    @State private var heightMetric = MapHeight.age
+    @State private var heightMetric = MapHeight.fileCount
+    @AppStorage("mapListFraction") private var listFraction = 0.3
     #endif
     private let pageSize: UInt32 = 100
 
@@ -54,17 +55,24 @@ struct MapBrowser: View {
         }
         let isCurrent = page?.query == query
         return VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button("Up", systemImage: "chevron.up") {
-                    goUp()
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Button("Up", systemImage: "chevron.up") {
+                            goUp()
+                        }
+                        .disabled(!isCurrent || page?.levels.isEmpty != false)
+                        .keyboardShortcut(.upArrow, modifiers: [.command])
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .help("Go up one folder (⌘↑)")
+                        breadcrumbs(page?.levels ?? [], snapshot: snapshot)
+                            .disabled(!isCurrent)
+                    }
+                    title(page, snapshot: snapshot)
                 }
-                .disabled(!isCurrent || page?.levels.isEmpty != false)
-                .keyboardShortcut(.upArrow, modifiers: [.command])
-                .labelStyle(.iconOnly)
-                .help("Go up one folder")
-                breadcrumbs(page?.levels ?? [], snapshot: snapshot)
-                    .disabled(!isCurrent)
-                Spacer()
+                Spacer(minLength: 8)
                 #if HEFT_MAP
                 if query.search.isEmpty, page?.levels.last != nil {
                     Picker("Map view", selection: $explorerLayout) {
@@ -74,15 +82,7 @@ struct MapBrowser: View {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 143)
-                    if explorerLayout == .map {
-                        Picker("Height", selection: $heightMetric) {
-                            ForEach(MapHeight.allCases) { metric in
-                                Text(metric.title).tag(metric)
-                            }
-                        }
-                        .fixedSize()
-                    }
+                    .frame(width: 124)
                 }
                 #endif
                 TextField("Search names", text: Binding(get: { search }, set: {
@@ -91,9 +91,9 @@ struct MapBrowser: View {
                     selection = nil
                 }))
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 166)
+                .frame(width: 150)
             }
-            .padding(.horizontal, 22).padding(.vertical, 11)
+            .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 11)
             Divider().overlay(HeftColor.rule)
             if let loadError, loadError.query == query {
                 ContentUnavailableView("Folder unavailable", systemImage: "exclamationmark.folder",
@@ -111,10 +111,10 @@ struct MapBrowser: View {
     private func explorer(_ page: MapPage, snapshot: HeftSnapshot) -> some View {
         #if HEFT_MAP
         if let focus = page.levels.last, explorerLayout != .list, page.query.search.isEmpty {
-            HSplitView {
+            ExplorerSplit(trailingFraction: $listFraction, leadingMinimum: 330, trailingMinimum: 250) {
                 AppMapCanvas(snapshot: snapshot, focus: focus, displayPath: model.listPath(focus.path),
                              flat: explorerLayout == .flat,
-                             heightMetric: heightMetric, growth: model.history.growth,
+                             heightMetric: $heightMetric, growth: model.history.growth,
                              recommendationRevision: model.recommendationRevision,
                              matchedRules: model.matchedRules,
                              selection: $selection,
@@ -126,8 +126,8 @@ struct MapBrowser: View {
                              action: { action, node in
                                  if location == page.query.location { handleMapAction(action, node, snapshot: snapshot) }
                              })
-                    .frame(minWidth: 390)
-                directoryList(page, snapshot: snapshot).frame(minWidth: 265, idealWidth: 320)
+            } trailing: {
+                directoryList(page, snapshot: snapshot)
             }
         } else {
             directoryList(page, snapshot: snapshot)
@@ -138,23 +138,70 @@ struct MapBrowser: View {
     }
 
     private func breadcrumbs(_ levels: [NodeSummary], snapshot: HeftSnapshot) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                Button("Folders") {
-                    navigate(to: .folders)
-                }.buttonStyle(.plain)
-                ForEach(Array(levels.enumerated()), id: \.element.id) { index, level in
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-                    Button(level.name) {
-                        navigate(to: MapLocation(level, snapshot: snapshot))
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    Button {
+                        navigate(to: .folders)
+                    } label: {
+                        Label("Folders", systemImage: "internaldrive")
                     }
                     .buttonStyle(.plain)
-                    .fontWeight(index == levels.count - 1 ? .semibold : .regular)
+                    .help("All scanned folders")
+                    ForEach(levels.dropLast(), id: \.id) { level in
+                        Image(systemName: "chevron.compact.right").foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                        Button(level.name) {
+                            navigate(to: MapLocation(level, snapshot: snapshot))
+                        }
+                        .buttonStyle(.plain)
+                        .lineLimit(1)
+                        .id(level.id)
+                    }
                 }
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 2)
+            .scrollIndicators(.hidden)
+            .onChange(of: levels.dropLast().last?.id, initial: true) { _, id in
+                if let id { proxy.scrollTo(id, anchor: .trailing) }
+            }
         }
-        .scrollIndicators(.hidden)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Folder path")
+    }
+
+    /// The place being explored, measured: the folder's name with its allocated bytes and files.
+    private func title(_ page: MapPage?, snapshot: HeftSnapshot) -> some View {
+        let name: String
+        let detail: String?
+        if let page, !page.query.search.isEmpty {
+            name = "Search results"
+            detail = page.totalMatches.map { "\($0.formatted()) \($0 == 1 ? "match" : "matches")" }
+        } else if let folder = page?.levels.last {
+            name = folder.name
+            detail = measure(bytes: folder.allocatedBytes, files: folder.fileCount)
+        } else {
+            name = "Scanned folders"
+            detail = page.map { page in
+                measure(bytes: page.rows.reduce(0) { $0 + $1.allocatedBytes },
+                        files: page.rows.reduce(0) { $0 + $1.fileCount })
+            }
+        }
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(name).font(.system(size: 25, weight: .semibold))
+                .lineLimit(1).truncationMode(.middle)
+                .accessibilityAddTraits(.isHeader)
+            if let detail {
+                Text(detail).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                    .lineLimit(1).layoutPriority(1)
+            }
+        }
+    }
+
+    private func measure(bytes: UInt64, files: UInt64) -> String {
+        "\(sizeLabel(bytes)) in \(files.formatted()) \(files == 1 ? "file" : "files")"
     }
 
     private func directoryList(_ page: MapPage, snapshot: HeftSnapshot) -> some View {
@@ -162,6 +209,8 @@ struct MapBrowser: View {
         let isSearch = !page.query.search.isEmpty
         let offset = page.query.offset
         let isPaged = page.canAdvance || offset > 0
+        let parent = isSearch ? nil : page.levels.last
+        let parentBytes = parent?.allocatedBytes ?? rows.reduce(0) { $0 + $1.allocatedBytes }
         return VStack(spacing: 0) {
             if rows.isEmpty {
                 ContentUnavailableView(isSearch ? "No matching names" : page.levels.isEmpty ? "No scanned folders" : "Empty folder",
@@ -169,13 +218,17 @@ struct MapBrowser: View {
             } else {
                 List(selection: $selection) {
                     ForEach(rows, id: \.id) { node in
-                        HStack(spacing: 10) {
+                        HStack(spacing: 9) {
                             Image(systemName: node.isDirectory ? "folder" : "doc")
-                                .foregroundStyle(HeftColor.accent)
-                                .frame(width: 18)
+                                .foregroundStyle(node.isDirectory ? HeftColor.accent : .secondary)
+                                .frame(width: 16)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(node.name).lineLimit(1).truncationMode(.middle)
+                                if !isSearch, parentBytes > 0 {
+                                    ShareBar(fraction: Double(node.allocatedBytes) / Double(parentBytes),
+                                             folder: node.isDirectory)
+                                }
                                 if let status = node.scanStatusText {
                                     Text(status).font(.caption).foregroundStyle(HeftColor.caution)
                                 }
@@ -186,6 +239,7 @@ struct MapBrowser: View {
                             }
                             Spacer(minLength: 6)
                             Text(sizeLabel(node.allocatedBytes))
+                                .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                             if node.canBrowse {
@@ -194,7 +248,7 @@ struct MapBrowser: View {
                                     .buttonStyle(.borderless)
                             }
                         }
-                        .padding(.vertical, 5)
+                        .padding(.vertical, 3)
                         .tag(node.id)
                         .contextMenu { nodeMenu(node, snapshot: snapshot) }
                     }
@@ -236,7 +290,10 @@ struct MapBrowser: View {
                         .disabled(!page.canAdvance)
                     }
                 }
-                .padding(.horizontal, 20).padding(.vertical, 10)
+                .font(.callout)
+                .controlSize(.small)
+                .padding(.horizontal, 16).padding(.vertical, 7)
+                .overlay(alignment: .top) { Rectangle().fill(HeftColor.rule).frame(height: 1) }
             }
         }
     }
@@ -349,6 +406,71 @@ struct MapBrowser: View {
                 loadError = (query, error.localizedDescription)
             }
         }
+    }
+}
+
+/// Map and folder list side by side. The map takes most of the width by default; dragging or
+/// adjusting the divider resizes the list, and the choice is remembered.
+private struct ExplorerSplit<Leading: View, Trailing: View>: View {
+    @Binding var trailingFraction: Double
+    let leadingMinimum: CGFloat
+    let trailingMinimum: CGFloat
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let trailing: Trailing
+    @State private var dragStart: CGFloat?
+
+    var body: some View {
+        GeometryReader { proxy in
+            let total = proxy.size.width
+            let trailingWidth = clampedWidth(total * trailingFraction, in: total)
+            HStack(spacing: 0) {
+                leading.frame(width: max(0, total - trailingWidth - 1))
+                Rectangle().fill(HeftColor.rule).frame(width: 1)
+                    .overlay {
+                        Color.clear.frame(width: 9).contentShape(Rectangle())
+                            .onHover { inside in
+                                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                            }
+                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .onChanged { value in
+                                    let start = dragStart ?? trailingWidth
+                                    dragStart = start
+                                    let width = clampedWidth(start - value.translation.width, in: total)
+                                    trailingFraction = Double(width / max(total, 1))
+                                }
+                                .onEnded { _ in dragStart = nil })
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel("Folder list width")
+                    .accessibilityValue(trailingFraction.formatted(.percent.precision(.fractionLength(0))))
+                    .accessibilityAdjustableAction { direction in
+                        let step = direction == .increment ? 0.05 : -0.05
+                        trailingFraction = Double(clampedWidth(total * (trailingFraction + step), in: total) / max(total, 1))
+                    }
+                trailing.frame(width: trailingWidth)
+            }
+        }
+    }
+
+    private func clampedWidth(_ width: CGFloat, in total: CGFloat) -> CGFloat {
+        let maximum = max(trailingMinimum, total - leadingMinimum - 1)
+        return min(max(width, trailingMinimum), maximum)
+    }
+}
+
+/// A row's share of the folder above it, drawn under the name so size order reads at a glance.
+private struct ShareBar: View {
+    let fraction: Double
+    let folder: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule()
+                .fill(folder ? HeftColor.accent.opacity(0.6) : Color.secondary.opacity(0.45))
+                .frame(width: max(2, proxy.size.width * min(1, max(0, fraction))))
+        }
+        .frame(height: 2)
+        .accessibilityHidden(true)
     }
 }
 

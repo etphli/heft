@@ -9,7 +9,13 @@ struct RuleView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Cleanup rules").font(.headline)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Cleanup rules").font(.system(size: 25, weight: .semibold))
+                    if !model.rules.isEmpty {
+                        let enabled = model.rules.filter { !model.disabledRules.contains($0.id) }.count
+                        Text("\(enabled) of \(model.rules.count) enabled").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 Button("New Rule from Folder…", action: scaffold)
                     .disabled(model.fixture || model.scanning || model.changingFiles)
@@ -43,18 +49,25 @@ struct RuleView: View {
                     }
                     ForEach(model.rules, id: \.id) { rule in
                         HStack {
-                            Toggle(isOn: Binding(get: { !model.disabledRules.contains(rule.id) },
-                                                 set: { model.setRule(rule.id, enabled: $0) })) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(rule.name)
-                                    Text("\(rule.category) • \(rule.confidence.capitalized) confidence")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(rule.name).font(.body.weight(.medium))
+                                Text("\(cleanupCategoryLabel(rule.category)) · \(rule.confidence.capitalized) confidence")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 3) {
+                                if rule.matchCount > 0 {
+                                    Text(sizeLabel(rule.allocatedBytes)).font(.system(.body, design: .monospaced))
+                                    Text(rule.matchCount == 1 ? "1 match" : "\(rule.matchCount) matches")
                                         .font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    Text("No matches").font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                            .toggleStyle(.checkbox)
-                            Spacer()
-                            Text("\(rule.matchCount) matches, \(sizeLabel(rule.allocatedBytes))")
-                                .foregroundStyle(.secondary).monospacedDigit()
+                            Toggle(rule.name, isOn: Binding(get: { !model.disabledRules.contains(rule.id) },
+                                                           set: { model.setRule(rule.id, enabled: $0) }))
+                                .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                                .padding(.leading, 8)
                         }
                         .padding(.vertical, 4)
                         .disabled(model.scanning || model.changingFiles)

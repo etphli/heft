@@ -3,6 +3,19 @@ import SwiftUI
 import HeftKit
 #endif
 
+func cleanupCategoryLabel(_ category: String) -> String {
+    switch category {
+    case "dev-build": "Build output"
+    case "dev-deps": "Dependencies"
+    case "dev-venv": "Virtual environments"
+    case "toolchain": "Developer tools"
+    case "download": "Downloads"
+    case "app-cache": "App caches"
+    case "other": "Other"
+    default: category
+    }
+}
+
 struct CleanupView: View {
     @Bindable var model: HeftModel
     @State private var sortBy = SortBy.ranked
@@ -25,6 +38,24 @@ struct CleanupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Cleanup").font(.system(size: 25, weight: .semibold))
+                    if !model.recommendations.isEmpty {
+                        Text("\(model.recommendations.count.formatted()) recommendations")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if !model.recommendations.isEmpty {
+                    Picker("Sort by", selection: $sortBy) {
+                        ForEach(SortBy.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, 22).padding(.vertical, 13)
+            Divider()
             if let report = model.report {
                 CleanupResultView(report: report) { model.report = nil }
             }
@@ -39,16 +70,6 @@ struct CleanupView: View {
                         .disabled(model.scanning || model.changingFiles || model.roots.isEmpty)
                 }
             } else {
-                HStack {
-                    Text("\(model.recommendations.count.formatted()) recommendations").font(.headline)
-                    Spacer()
-                    Picker("Sort by", selection: $sortBy) {
-                        ForEach(SortBy.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .fixedSize()
-                }
-                .padding(.horizontal, 22).padding(.vertical, 12)
-                Divider().overlay(HeftColor.rule)
                 recommendationList
             }
             if model.changingFiles {
@@ -74,7 +95,7 @@ struct CleanupView: View {
         ScrollViewReader { scroll in
             List {
                 ForEach(categoryOrder, id: \.self) { category in
-                    Section(category) {
+                    Section(cleanupCategoryLabel(category)) {
                         ForEach(ordered.filter { $0.category == category }, id: \.id) { item in
                             row(item).id(item.path)
                         }
@@ -117,19 +138,15 @@ struct CleanupView: View {
                         .fontWeight(.medium)
                     Text(model.listPath(item.path)).lineLimit(1).truncationMode(.middle)
                         .font(.caption).foregroundStyle(.secondary)
-                    HStack(spacing: 10) {
-                        Text("\(item.confidence.capitalized) confidence")
-                        Text(item.git)
-                        Text(item.inUse)
-                        Text(Date(timeIntervalSince1970: Double(item.lastActivity)), style: .relative)
-                            .accessibilityLabel("Time since last activity")
+                    if item.state == .locked {
+                        Text([item.git, item.inUse].joined(separator: " · "))
+                            .font(.caption).foregroundStyle(HeftColor.caution)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 10)
                 VStack(alignment: .trailing, spacing: 5) {
-                    Text("Up to \(sizeLabel(item.reclaimEstimateBytes))").monospacedDigit()
+                    Text("Up to \(sizeLabel(item.reclaimEstimateBytes))")
+                        .font(.system(.body, design: .monospaced).weight(.medium))
                     Text("Rebuild: \(item.rebuildCost.lowercased())")
                         .font(.caption.weight(hours ? .semibold : .regular))
                         .foregroundStyle(hours ? HeftColor.caution : .secondary)
@@ -142,6 +159,9 @@ struct CleanupView: View {
             })) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(reviewPath(item.path)).textSelection(.enabled)
+                    Text([item.confidence.capitalized + " confidence", item.git, item.inUse].joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("Last active") { Text(Date(timeIntervalSince1970: Double(item.lastActivity)), style: .relative) }
                     Text(item.ruleID).font(.system(.caption, design: .monospaced))
                     ForEach(Array(item.reasons.enumerated()), id: \.offset) { _, reason in Text(reason) }
                     if !item.rebuildHint.isEmpty {

@@ -45,11 +45,11 @@ struct MapFrameState {
     var selectedIndex: Int?
     var emphasisActive = false
 
-    static let minimumHeight: Float = 0.006
+    var minimumHeight: Float { flat ? 0.006 : 0.028 }
     static let inset: Float = 0.0012
 
     func geometry(aspect: Float) -> MapSceneGeometry {
-        MapSceneGeometry(aspect: aspect, heightScale: heightScale, minimumHeight: Self.minimumHeight,
+        MapSceneGeometry(aspect: aspect, heightScale: heightScale, minimumHeight: minimumHeight,
                          inset: Self.inset, flat: flat, sceneTransform: sceneTransform,
                          heightAnimation: heightAnimation)
     }
@@ -176,7 +176,7 @@ final class MapRenderer {
         u.layoutAspect = layout.aspectRatio
         u.heightScale = s.heightScale
         u.heightAnimation = s.heightAnimation
-        u.minimumHeight = MapFrameState.minimumHeight
+        u.minimumHeight = s.minimumHeight
         u.inset = MapFrameState.inset
         u.edgeWidth = s.theme.edgeWidth
         u.patternBoost = s.theme.patternBoost

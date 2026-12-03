@@ -23,11 +23,13 @@ public struct MapHit: Sendable, Equatable {
 
 public struct MapNodeLabel: Sendable, Equatable {
     public var title: String
+    public var allocatedSize: String?
     public var detail: String?
     public var accessibilityDescription: String?
 
-    public init(title: String, detail: String? = nil, accessibilityDescription: String? = nil) {
+    public init(title: String, detail: String? = nil, allocatedSize: String? = nil, accessibilityDescription: String? = nil) {
         self.title = title
+        self.allocatedSize = allocatedSize
         self.detail = detail
         self.accessibilityDescription = accessibilityDescription
     }
@@ -448,6 +450,57 @@ public final class MapController: NSObject, ObservableObject {
         if reduceMotion { state.camera = home; requestDraw() } else { animate(to: home, duration: 0.4) }
     }
 
+    func drawCaptions(in bounds: CGRect) {
+        guard cameraIsHome, animation == nil, let labelProvider else { return }
+        let projection = projector(viewSize: bounds.size)
+        let geometry = state.geometry(aspect: layout.aspectRatio)
+        let palette = state.theme.linear.categories
+        var occupied: [CGRect] = []
+        for index in sizeOrder.prefix(8) {
+            let box = layout.box(at: index)
+            let face = geometry.bounds(of: box)
+            let lo = face.min, hi = face.max
+            let corners = [SIMD3(lo.x, hi.y, lo.z), SIMD3(hi.x, hi.y, lo.z),
+                           SIMD3(hi.x, hi.y, hi.z), SIMD3(lo.x, hi.y, hi.z)].compactMap(projection.project)
+            guard corners.count == 4, let label = labelProvider(box.nodeID) else { continue }
+            if state.emphasisActive && !emphasizedNodeIDs.contains(box.nodeID) { continue }
+            let color = palette[Int(box.category.rawValue)].color
+            let luminance = color.x * 0.2126 + color.y * 0.7152 + color.z * 0.0722
+            let ink = luminance > 0.20 ? NSColor(white: 0.07, alpha: 1) : NSColor.white
+            let title = NSAttributedString(string: (label.title as NSString).lastPathComponent,
+                                           attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                                                        .foregroundColor: ink])
+            let amount = label.allocatedSize.map {
+                NSAttributedString(string: $0, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+                                                            .foregroundColor: ink])
+            }
+            let center = CGPoint(x: corners.map(\.x).reduce(0, +) / 4, y: corners.map(\.y).reduce(0, +) / 4)
+            let facePath = NSBezierPath()
+            facePath.move(to: corners[0])
+            corners.dropFirst().forEach { facePath.line(to: $0) }
+            facePath.close()
+            let candidates = amount.map { [[title, $0], [title]] } ?? [[title]]
+            for lines in candidates {
+                let sizes = lines.map { $0.size() }
+                let width = sizes.map(\.width).max() ?? 0
+                let height = sizes.map(\.height).reduce(0, +)
+                let rect = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+                    .insetBy(dx: -5, dy: -3)
+                let fits = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                            CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)]
+                    .allSatisfy { facePath.contains($0) }
+                guard fits, bounds.contains(rect), !occupied.contains(where: { $0.intersects(rect) }) else { continue }
+                var y = center.y - height / 2
+                for (line, size) in zip(lines, sizes) {
+                    line.draw(at: CGPoint(x: center.x - size.width / 2, y: y))
+                    y += size.height
+                }
+                occupied.append(rect)
+                break
+            }
+        }
+    }
+
     // MARK: Accessibility
 
     func accessibilityElements() -> [MapAccessibilityElement] {
@@ -515,6 +568,7 @@ extension MapController: MTKViewDelegate {
         guard let renderer, let drawable = view.currentDrawable, let pass = renderer.framePass(output: drawable.texture),
               let cb = renderer.queue.makeCommandBuffer() else { return }
         stepAnimation()
+        mapView?.captions.needsDisplay = true
         cb.label = "HeftMap.frame"
         renderer.encodeFrame(state, pass: pass, viewSize: view.bounds.size, commandBuffer: cb)
         cb.present(drawable)

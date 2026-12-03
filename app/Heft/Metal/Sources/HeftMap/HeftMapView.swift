@@ -8,12 +8,17 @@ final class HeftMapView: MTKView {
     private var dragStart: CGPoint?
     private var dragged = false
     private var tracking: NSTrackingArea?
+    let captions = MapCaptions()
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override init(frame: CGRect, device: MTLDevice?) {
         super.init(frame: frame, device: device)
+        captions.frame = bounds
+        captions.autoresizingMask = [.width, .height]
+        captions.setAccessibilityElement(false)
+        addSubview(captions)
         focusRingType = .exterior
         setAccessibilityElement(true)
         setAccessibilityRole(.layoutArea)
@@ -181,5 +186,14 @@ final class HeftMapView: MTKView {
     override func accessibilityPerformShowMenu() -> Bool {
         showKeyboardContextMenu()
         return true
+    }
+}
+
+/// Folder labels share the canvas camera and leave all input with the Metal view.
+final class MapCaptions: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        (superview as? HeftMapView)?.controller?.drawCaptions(in: bounds)
     }
 }

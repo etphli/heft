@@ -30,7 +30,7 @@ struct OperationError: LocalizedError, Sendable {
 }
 
 func sizeLabel(_ bytes: UInt64) -> String {
-    ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+    bytes == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
 }
 
 func totalBytes<S: Sequence>(_ values: S) -> UInt64 where S.Element == UInt64 {

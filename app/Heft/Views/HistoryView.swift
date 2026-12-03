@@ -8,6 +8,17 @@ struct HistoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("History").font(.system(size: 25, weight: .semibold))
+                Spacer()
+                if let last = model.history.volumes.last {
+                    Text(last.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel("Last reading \(last.date.formatted())")
+                }
+            }
+            .padding(.horizontal, 22).padding(.vertical, 13)
+            Divider()
             if let report = model.report {
                 CleanupResultView(report: report) { model.report = nil }
             }
@@ -39,7 +50,7 @@ struct HistoryView: View {
                     }
                     ForEach(model.history.growth.prefix(10)) { folder in
                         HStack {
-                            Text(reviewPath(folder.path)).lineLimit(1).truncationMode(.middle).help(folder.path)
+                            Text(model.listPath(folder.path)).lineLimit(1).truncationMode(.middle).help(folder.path)
                             Spacer()
                             Text("+\(sizeLabel(folder.added))").monospacedDigit().foregroundStyle(.secondary)
                         }
@@ -91,6 +102,9 @@ struct HistoryView: View {
         let stride = max(1, samples.count / 450)
         let plotted = samples.enumerated().filter { $0.offset % stride == 0 || $0.offset == samples.count - 1 }
         return Chart(plotted.map(\.element), id: \.date) { sample in
+            AreaMark(x: .value("Date", sample.date), y: .value("Free now", sample.free))
+                .foregroundStyle(LinearGradient(colors: [HeftColor.accent.opacity(0.30), HeftColor.accent.opacity(0.02)],
+                                                startPoint: .top, endPoint: .bottom))
             LineMark(x: .value("Date", sample.date), y: .value("Free now", sample.free))
                 .foregroundStyle(HeftColor.accent)
         }
@@ -102,7 +116,7 @@ struct HistoryView: View {
                 }
             }
         }
-        .frame(height: 138)
+        .frame(height: 106)
         .padding(.vertical, 10)
         .accessibilityLabel("Strictly free volume space over time")
     }
@@ -122,7 +136,7 @@ struct HistoryView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(batch.date.formatted(date: .abbreviated, time: .shortened)).fontWeight(.medium)
-                    Text("\(batch.items.count) items, \(sizeLabel(totalBytes(batch.items.map(\.allocatedBytes)))) allocated")
+                    Text("\(batch.items.count) \(batch.items.count == 1 ? "item" : "items"), \(sizeLabel(totalBytes(batch.items.map(\.allocatedBytes)))) allocated")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()

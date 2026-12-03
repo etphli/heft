@@ -21,7 +21,7 @@ struct AppMapCanvas: View {
     let focus: NodeSummary
     let displayPath: String
     let flat: Bool
-    let heightMetric: MapHeight
+    @Binding var heightMetric: MapHeight
     let growth: [DirectoryGrowth]
     let recommendationRevision: UInt64
     let matchedRules: [String: String]
@@ -63,20 +63,59 @@ struct AppMapCanvas: View {
                 ContentUnavailableView("Metal unavailable", systemImage: "square.grid.2x2",
                                        description: Text("Use the folder list to browse this scan."))
             }
-            HStack {
-                Text(displayPath).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                if !flat && heightMetric == .growth && growth.isEmpty {
-                    Text("No measured growth yet")
+            footer
+        }
+        .background(HeftColor.well)
+    }
+
+    /// Viewport status: what the blocks' height means, and what is selected in them.
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if !flat {
+                Picker("Height", selection: $heightMetric) {
+                    ForEach(MapHeight.allCases) { metric in
+                        Text(metric.title).tag(metric)
+                    }
                 }
-                Button("Map Key", systemImage: "list.bullet.rectangle") { showLegend.toggle() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .popover(isPresented: $showLegend) { HeftMapLegend().padding(14) }
+                .controlSize(.small)
+                .fixedSize()
+                .help("What block height shows")
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            selectionReadout
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !flat && heightMetric == .growth && growth.isEmpty {
+                Text("No measured growth yet").foregroundStyle(HeftColor.caution).lineLimit(1)
+            }
+            Button("Map Key", systemImage: "list.bullet.rectangle") { showLegend.toggle() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Map key")
+                .popover(isPresented: $showLegend) { HeftMapLegend().padding(14) }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10).frame(height: 32)
+        .background(HeftColor.panel)
+        .overlay(alignment: .top) { Rectangle().fill(HeftColor.rule).frame(height: 1) }
+    }
+
+    @ViewBuilder
+    private var selectionReadout: some View {
+        if let id = selection, id != focus.id, id != MapLayout.otherNodeID, let node = try? snapshot.node(id: id) {
+            HStack(spacing: 6) {
+                Text(node.name).foregroundStyle(.primary).fontWeight(.medium)
+                    .lineLimit(1).truncationMode(.middle)
+                Text(sizeLabel(node.allocatedBytes)).monospacedDigit().fixedSize()
+                if focus.allocatedBytes > 0 {
+                    Text((Double(node.allocatedBytes) / Double(focus.allocatedBytes))
+                        .formatted(.percent.precision(.fractionLength(0))))
+                        .monospacedDigit().foregroundStyle(HeftColor.accent).fixedSize()
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Selected \(node.name), \(sizeLabel(node.allocatedBytes))")
+        } else {
+            Text(displayPath).lineLimit(1).truncationMode(.middle)
         }
     }
 
@@ -128,7 +167,7 @@ struct AppMapCanvas: View {
                 let size = "\(sizeLabel(node.allocatedBytes)) allocated, \(share) of current folder"
                 let detail = [size, node.scanStatusText, matchedRules[node.path].map { "Rule " + $0 }]
                     .compactMap { $0 }.joined(separator: "\n")
-                return MapNodeLabel(title: reviewPath(node.path), detail: detail,
+                return MapNodeLabel(title: reviewPath(node.path), detail: detail, allocatedSize: sizeLabel(node.allocatedBytes),
                                     accessibilityDescription: "\(node.path), \(detail)")
             }
             controller.onNavigateUp = navigateUp

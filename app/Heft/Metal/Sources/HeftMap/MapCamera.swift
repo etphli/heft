@@ -7,7 +7,7 @@ import simd
 struct MapCamera: Equatable {
     var target = SIMD3<Float>(0, 0, 0)
     var yaw: Float = -0.42            // radians around +y; 0 looks from +z
-    var pitch: Float = 0.92           // radians above the ground plane
+    var pitch: Float = 0.77           // radians above the ground plane
     var distance: Float = 2
     var fovY: Float = 0.62
 

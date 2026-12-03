@@ -26,15 +26,15 @@ struct MapTheme {
     }
 
     static let dark = MapTheme(
-        background: hex(0x18202B),
-        plinth: hex(0x232D3A),
+        background: hex(0x101216),
+        plinth: hex(0x303744),
         edge: hex(0x070B10, 0.55),
-        rim: hex(0xFFFFFF, 0.16),
+        rim: hex(0xFFFFFF, 0.24),
         selection: hex(0xFFF3D6),
         categories: [
             (hex(0x4FD1B5), .none, 0),          // safe — mint
             (hex(0xF2A23A), .stripes, 0.26),    // careful — amber
-            (hex(0x8C95A6), .none, 0),          // personal — fog
+            (hex(0x97ACC4), .none, 0),          // personal — fog
             (hex(0x56637A), .none, 0),          // system — slate
             (hex(0xA9B8F0), .dots, 0.30),       // cloud — periwinkle
             (hex(0x3A404C), .crosshatch, 0.30), // unreadable — graphite

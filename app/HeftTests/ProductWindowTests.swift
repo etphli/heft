@@ -1,6 +1,5 @@
 #if DEBUG && !HEFT_FIXTURE
 import AppKit
-import CoreImage
 import HeftKit
 import HeftMap
 import MetalKit
@@ -92,6 +91,12 @@ final class ProductWindowTests: XCTestCase {
         XCTAssertEqual(canvas.accessibilityRole(), .layoutArea)
         try await capture(window, named: "map", in: output)
 
+        window.setContentSize(NSSize(width: 790, height: 530))
+        try await capture(window, named: "compact-map", in: output)
+        XCTAssertGreaterThan(canvas.bounds.width, 200)
+        window.setContentSize(NSSize(width: 1080, height: 700))
+        try await Task.sleep(for: .milliseconds(300))
+
         XCTAssertTrue(window.makeFirstResponder(canvas))
         canvas.keyDown(with: try key(window, String(UnicodeScalar(NSHomeFunctionKey)!), 115))
         let selection = try XCTUnwrap(canvas.accessibilityFocusedUIElement as? NSAccessibilityElement)
@@ -125,14 +130,15 @@ final class ProductWindowTests: XCTestCase {
         XCTAssertTrue(visibleText(in: sheet).contains { $0.contains("Rust build output") })
         window.endSheet(sheet)
 
-        model.tab = .rules
+        window.makeKeyAndOrderFront(nil)
+        _ = window.performKeyEquivalent(with: try key(window, "3", 20, modifiers: .command))
         try await eventually("Rules tab presents built-in matches") {
             model.tab == .rules && visibleText(in: window).contains("Cleanup rules")
         }
         try await capture(window, named: "rules", in: output)
         XCTAssertTrue(visibleText(in: window).joined(separator: " ").contains("Rust build output"))
 
-        model.tab = .history
+        _ = window.performKeyEquivalent(with: try key(window, "4", 21, modifiers: .command))
         try await eventually("History tab presents chart, growth and ledger") {
             let labels = visibleText(in: window)
             return model.tab == .history && labels.contains("Cleanup ledger") && labels.contains {
@@ -141,7 +147,7 @@ final class ProductWindowTests: XCTestCase {
         }
         try await capture(window, named: "history", in: output)
 
-        model.tab = .map
+        _ = window.performKeyEquivalent(with: try key(window, "1", 18, modifiers: .command))
         _ = try await waitForCanvas(in: window, item: "Studio")
         try enterSearch("incremental", in: window)
         try await eventually("search finds the nested Incremental folder") {
@@ -250,8 +256,8 @@ final class ProductWindowTests: XCTestCase {
     }
 
     @MainActor
-    private func key(_ window: NSWindow, _ characters: String, _ code: UInt16) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+    private func key(_ window: NSWindow, _ characters: String, _ code: UInt16, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
                                       windowNumber: window.windowNumber, context: nil, characters: characters,
                                       charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
     }
@@ -350,6 +356,13 @@ final class ProductWindowTests: XCTestCase {
         var mapRect = frame.convert(canvas.bounds, from: canvas)
         if frame.isFlipped { mapRect.origin.y = frame.bounds.height - mapRect.maxY }
         composition.draw(renderedMap, in: mapRect.applying(CGAffineTransform(scaleX: scale, y: scale)))
+        // The presented texture contains only Metal geometry. Composite AppKit's
+        // in-window map captions above it in the same order as the live canvas.
+        for overlay in canvas.subviews where !overlay.isHidden {
+            var rect = frame.convert(overlay.bounds, from: overlay)
+            if frame.isFlipped { rect.origin.y = frame.bounds.height - rect.maxY }
+            composition.draw(try viewImage(overlay), in: rect.applying(CGAffineTransform(scaleX: scale, y: scale)))
+        }
         return try XCTUnwrap(composition.makeImage())
     }
     @MainActor
@@ -382,10 +395,30 @@ private final class PresentedFrame: NSObject, MTKViewDelegate {
                 drawable.addPresentedHandler { [weak self] presented in
                     guard let presented = presented as? CAMetalDrawable else { return }
                     let texture = presented.texture
-                    guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-                          let frame = CIImage(mtlTexture: texture, options: [.colorSpace: colorSpace]) else { return }
-                    let context = CIContext(mtlDevice: texture.device)
-                    guard let image = context.createCGImage(frame, from: frame.extent) else { return }
+                    // Copy the presented BGRA bytes verbatim: Metal rows start at
+                    // the top and the sRGB drawable already contains encoded colors.
+                    let rowBytes = (texture.width * 4 + 255) / 256 * 256
+                    let length = rowBytes * texture.height
+                    guard let buffer = texture.device.makeBuffer(length: length, options: .storageModeShared),
+                          let queue = texture.device.makeCommandQueue(), let command = queue.makeCommandBuffer(),
+                          let blit = command.makeBlitCommandEncoder() else { return }
+                    blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                              sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                              to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
+                              destinationBytesPerImage: length)
+                    blit.endEncoding()
+                    command.commit()
+                    command.waitUntilCompleted()
+                    guard command.status == .completed,
+                          let space = CGColorSpace(name: CGColorSpace.sRGB),
+                          let provider = CGDataProvider(data: Data(bytes: buffer.contents(), count: length) as CFData)
+                    else { return }
+                    let format = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)
+                        .union(.byteOrder32Little)
+                    guard let image = CGImage(width: texture.width, height: texture.height,
+                                              bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: rowBytes,
+                                              space: space, bitmapInfo: format, provider: provider, decode: nil,
+                                              shouldInterpolate: false, intent: .defaultIntent) else { return }
                     Task { @MainActor in self?.image = image }
                 }
             }
