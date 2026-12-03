@@ -10,7 +10,7 @@
 <meta property="og:title" content="Heft for macOS">
 <meta property="og:description" content="A local disk map for macOS that recommends cleanup and never deletes on its own.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="media/map-exploration.jpg">
+<meta property="og:image" content="https://etphli.github.io/heft/media/app-map.jpg">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
 :root {
@@ -90,6 +90,20 @@ a:hover { text-decoration-color: var(--ink); }
 .transcript ol { margin: 10px 0 0; padding-left: 1.3em; max-width: 70ch; }
 .transcript li { margin-bottom: 6px; }
 
+/* App screenshots */
+.shot { margin: 0; }
+.shot .pane { border-radius: 14px; overflow: hidden; background: #131519; border: 1px solid var(--line); box-shadow: 0 30px 80px -30px rgba(0,0,0,.9); }
+.shot img { width: 100%; height: auto; }
+.shot figcaption { margin-top: 14px; color: var(--muted); font-size: 14px; max-width: 70ch; }
+.shot figcaption b { color: var(--ink); font-weight: 500; }
+.hero .shot { margin-top: clamp(48px, 7vw, 80px); }
+.shot .pane a { display: block; cursor: zoom-in; }
+.shot .pane:focus-within { outline: 2px solid var(--ink); outline-offset: 3px; }
+.release { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+.tour { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(28px, 4vw, 48px) clamp(20px, 3vw, 36px); margin-top: 44px; }
+.earlier { margin: 0 0 14px; display: inline-block; padding: 3px 9px; border: 1px solid #2b3037; border-radius: 999px; color: var(--muted); font: 500 13px/1.4 var(--mono); }
+.films { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(28px, 4vw, 48px); margin-top: 44px; }
+
 /* Sections */
 section { padding: clamp(72px, 10vw, 128px) 0 0; }
 h2 { margin: 0; font-weight: 600; font-size: clamp(30px, 4vw, 44px); line-height: 1.08; letter-spacing: -.03em; max-width: 20ch; }
@@ -143,10 +157,23 @@ footer { margin-top: clamp(80px, 12vw, 144px); padding: 32px 0 48px; border-top:
 footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 32px; }
 footer a { color: var(--muted); }
 
+@media (min-width: 1024px) {
+  .hero { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.4fr); gap: clamp(32px, 4vw, 72px); align-items: center; --wrap: 1380px; }
+  .hero h1 { font-size: clamp(48px, 5vw, 76px); }
+  .hero .shot { margin: 0; }
+  .hero .actions { gap: 8px; }
+}
+@media (max-width: 640px) {
+  .hero { padding-top: 32px; }
+  .hero .lede { margin-top: 16px; }
+  .hero .actions { margin-top: 22px; }
+  .hero .shot { margin-top: 26px; }
+}
 @media (max-width: 900px) {
   .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .flow, .install { grid-template-columns: minmax(0, 1fr); }
-  .flow .film { order: -1; }
+  .flow .shot { order: -1; }
+  .tour, .films { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   body { font-size: 16px; }
@@ -178,48 +205,35 @@ footer a { color: var(--muted); }
     <nav class="nav" aria-label="Sections">
       <a href="#map">Map</a>
       <a href="#cleanup">Cleanup</a>
+      <a href="#walkthroughs">Films</a>
       <a href="#measured">Measured</a>
       <a href="#install">Install</a>
       <a href="https://github.com/etphli/heft">Source</a>
     </nav>
-    <a class="btn btn-primary" href="https://github.com/etphli/heft/releases/latest">Download</a>
+    <a class="btn btn-primary" href="https://github.com/etphli/heft/releases/download/v0.2.0/Heft-0.2.0-arm64.dmg">Download</a>
   </div>
 </header>
 
 <main id="main">
   <div class="wrap hero">
+    <div class="hero-copy">
+    <p class="release">Heft 0.2.0 for macOS</p>
     <h1>See what’s weighing down your Mac.</h1>
-    <p class="lede">Heft maps your disk as blocks you can orbit and open. It points out build output and caches that your tools can rebuild, and <strong>moves nothing until you have previewed it</strong>.</p>
+    <p class="lede">Open a folder to see where the space goes. Compare its largest files on the map, then review what you could reclaim from caches and build output.</p>
     <div class="actions">
-      <a class="btn btn-primary" href="https://github.com/etphli/heft/releases/latest">
+      <a class="btn btn-primary" href="https://github.com/etphli/heft/releases/download/v0.2.0/Heft-0.2.0-arm64.dmg">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5v9m0 0L4.5 7M8 10.5 11.5 7M2.5 13.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        Download for macOS
+        Download Heft 0.2.0 (.dmg)
       </a>
-      <a class="btn btn-quiet" href="https://github.com/etphli/heft">View the source on GitHub</a>
-    </div>
-    <p class="fine">macOS 14 or later on Apple Silicon. Free under MIT or Apache-2.0. No telemetry or network access.</p>
+      <a class="btn btn-quiet" href="https://github.com/etphli/heft/releases/download/v0.2.0/Heft-0.2.0-arm64.dmg.sha256">SHA-256 checksum</a>
 
-    <figure class="film" id="map">
-      <div class="frame">
-        <video controls playsinline preload="none" poster="media/map-exploration.jpg" width="1280" height="720" aria-describedby="film-map-desc">
-          <source src="media/map-exploration.mp4" type="video/mp4">
-          <track kind="captions" src="media/map-exploration.vtt" srclang="en" label="English">
-          <a href="media/map-exploration.mp4">Download the map exploration film (MP4)</a>
-        </video>
-      </div>
-      <figcaption>
-        <span id="film-map-desc"><b>Map exploration.</b> Orbit a developer workspace, zoom into a 21 GB build folder marked with an outline and its path, then compare sizes in flat view.</span>
-        <span>25 seconds, no sound. Drawn by Heft’s map renderer from a synthetic 68 GB layout.</span>
-      </figcaption>
-      <details class="transcript">
-        <summary>Read the on-screen captions</summary>
-        <ol>
-          <li>Your disk as a city of folders. Each block is a file or folder. Its footprint is the space it takes on disk.</li>
-          <li>Into a 21.47 GB build folder. The outlined block is the folder, and the path bar shows where it lives: Workspace › worktrees › observatory › t3-e7ef5687 › build. Amber stripes mark items that need extra confirmation or are locked.</li>
-          <li>Mint blocks match a cleanup rule: 17.61 GB of caches and build folders that tools can rebuild. Heft only recommends them.</li>
-          <li>Flat view for side-by-side sizes. Switch between 3D and flat at any time. Patterns keep categories readable without color.</li>
-        </ol>
-      </details>
+    </div>
+    <p class="fine">Apple silicon · macOS 14 or later. Ad hoc signed. <a href="#install">Installation and Gatekeeper</a>.</p>
+    </div>
+
+    <figure class="shot" id="map">
+      <div class="pane"><a href="media/app-map.jpg"><img src="media/app-map.jpg" width="1600" height="1037" alt="Heft 0.2.0 window. A sidebar lists Map, Cleanup, Rules and History above a volume summary. The main area shows a folder named Workspace, 16.5 MB in 15 files, as a 3D block map with Studio, Media, Documents and Design blocks sized by disk space, next to a list of the same folders with their sizes. Buttons switch between 3D, 2D and List views."></a></div>
+      <figcaption>The 3D map and folder list show the same scan. Select a folder to see its share of the disk.</figcaption>
     </figure>
   </div>
 
@@ -238,14 +252,83 @@ footer a { color: var(--muted); }
     </div>
   </section>
 
+  <section id="app" aria-labelledby="app-title">
+    <div class="wrap">
+      <h2 id="app-title">Open a block to go one level down</h2>
+      <p class="intro">Click a block or a row to drill in. The breadcrumb takes you back up, and the sidebar keeps the volume’s free space in view.</p>
+      <div class="tour">
+        <figure class="shot">
+          <div class="pane"><a href="media/app-drill-in.jpg"><img src="media/app-drill-in.jpg" width="1600" height="1037" loading="lazy" alt="Heft after opening the Studio folder, 7.9 MB in 7 files, reached from Folders, then Workspace. A large amber striped block for the target build folder, 6.6 MB, fills most of the map. The list shows target, Assets, Sources and Cargo.toml with their sizes."></a></div>
+          <figcaption><b>Drill in.</b> Inside Studio, the striped amber block is a Rust <code>target</code> folder that a cleanup rule matched.</figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="pane"><a href="media/app-rules.jpg"><img src="media/app-rules.jpg" width="1600" height="1037" loading="lazy" alt="Heft’s Cleanup rules page, 20 of 20 enabled. Each rule, such as Rust build output, Node dependencies and Xcode Derived Data, shows its kind, its confidence, what it matched in the last scan and an on or off switch."></a></div>
+          <figcaption><b>Rules you can read.</b> Each rule shows its confidence and what it matched in the last scan, and each can be switched off.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
   <section id="cleanup" aria-labelledby="cleanup-title">
     <div class="wrap">
       <h2 id="cleanup-title">Recommendations, never automatic deletion</h2>
       <p class="intro">Heft has no clean-all button and no scheduled cleanup. Every removal is a click on items you have selected and previewed.</p>
       <div class="flow">
+<div>
+          <figure class="shot">
+            <div class="pane"><a href="media/app-cleanup.jpg"><img src="media/app-cleanup.jpg" width="1600" height="1025" loading="lazy" alt="Heft’s Cleanup page with 3 recommendations under Development builds. indexer/target, up to 524 KB, is ticked. browser-debug/build is not ticked. browser-release/build is locked because it has tracked files. Each has an Explain link and a rebuild estimate. The footer reads 1 selected, up to 524 KB, next to a Preview button."></a></div>
+            <figcaption><b>Cleanup.</b> Nothing is preselected, and the locked build folder cannot be ticked. Preview comes before any move.</figcaption>
+          </figure>
+          <figure class="shot" style="margin-top:32px">
+            <div class="pane"><a href="media/app-history.jpg"><img src="media/app-history.jpg" width="1600" height="1025" loading="lazy" alt="Heft’s History page after a restore. It reads: Restored 524 KB of allocated files. Free space on the volume rose by 20.4 MB, with a note that the reading includes other disk activity. Below are a free space chart and the cleanup ledger."></a></div>
+            <figcaption><b>History.</b> Restores and emptied items are recorded in a ledger with the measured change in free space.</figcaption>
+          </figure>
+        </div>
+        <div>
+          <ol class="steps">
+            <li><h3>Find</h3><p>Rules recognize build output and caches, then check git state, open files and recent activity.</p></li>
+            <li><h3>Select</h3><p>Nothing is preselected. Locked items cannot be selected.</p></li>
+            <li><h3>Preview</h3><p>A sheet lists every selected path. Heft checks each item again before it moves.</p></li>
+            <li><h3>Move to Trash</h3><p>Items go to the Trash and into a ledger. Space returns only when you empty them.</p></li>
+            <li><h3>Undo or empty</h3><p>Restore from the ledger, or empty just the items Heft moved. Either way you see the measured change in free space for the whole volume.</p></li>
+          </ol>
+          <p class="promise"><b>Estimates are upper bounds.</b> Heft reports allocated bytes. APFS clones and snapshots can make the space you get back smaller.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="walkthroughs" aria-labelledby="films-title">
+    <div class="wrap">
+      <p class="earlier">Recorded with v0.1</p>
+      <h2 id="films-title">Earlier walkthroughs</h2>
+      <p class="intro">These films show Heft 0.1. The 0.2.0 window looks different, but the map, the cleanup rules and the preview, Trash and undo steps work the same way.</p>
+      <div class="films">
         <figure class="film">
           <div class="frame">
-            <video controls playsinline preload="none" poster="media/preview-undo.jpg" width="1280" height="720" aria-describedby="film-undo-desc">
+            <video controls playsinline preload="none" poster="media/map-exploration.jpg" aria-label="Map exploration film, recorded with Heft 0.1" width="1280" height="720" aria-describedby="film-map-desc">
+              <source src="media/map-exploration.mp4" type="video/mp4">
+              <track kind="captions" src="media/map-exploration.vtt" srclang="en" label="English">
+              <a href="media/map-exploration.mp4">Download the map exploration film (MP4)</a>
+            </video>
+          </div>
+          <figcaption>
+            <span id="film-map-desc"><b>Map exploration.</b> Orbit a developer workspace, zoom into a 21 GB build folder marked with an outline and its path, then compare sizes in flat view.</span>
+            <span>25 seconds, no sound. Drawn by Heft’s map renderer from a synthetic 68 GB layout.</span>
+          </figcaption>
+          <details class="transcript">
+            <summary>Read the on-screen captions</summary>
+            <ol>
+              <li>Your disk as a city of folders. Each block is a file or folder. Its footprint is the space it takes on disk.</li>
+              <li>Into a 21.47 GB build folder. The outlined block is the folder, and the path bar shows where it lives: Workspace › worktrees › observatory › t3-e7ef5687 › build. Amber stripes mark items that need extra confirmation or are locked.</li>
+              <li>Mint blocks match a cleanup rule: 17.61 GB of caches and build folders that tools can rebuild. Heft only recommends them.</li>
+              <li>Flat view for side-by-side sizes. Switch between 3D and flat at any time. Patterns keep categories readable without color.</li>
+            </ol>
+          </details>
+        </figure>
+        <figure class="film">
+          <div class="frame">
+            <video controls playsinline preload="none" poster="media/preview-undo.jpg" aria-label="Preview and undo film, recorded with Heft 0.1" width="1280" height="720" aria-describedby="film-undo-desc">
               <source src="media/preview-undo.mp4" type="video/mp4">
               <track kind="captions" src="media/preview-undo.vtt" srclang="en" label="English">
               <a href="media/preview-undo.mp4">Download the preview and undo film (MP4)</a>
@@ -266,23 +349,13 @@ footer a { color: var(--muted); }
             </ol>
           </details>
         </figure>
-        <div>
-          <ol class="steps">
-            <li><h3>Find</h3><p>Rules recognize build output and caches, then check git state, open files and recent activity.</p></li>
-            <li><h3>Select</h3><p>Nothing is preselected. Locked items cannot be selected.</p></li>
-            <li><h3>Preview</h3><p>A sheet lists every selected path. Heft checks each item again before it moves.</p></li>
-            <li><h3>Move to Trash</h3><p>Items go to the Trash and into a ledger. Space returns only when you empty them.</p></li>
-            <li><h3>Undo or empty</h3><p>Restore from the ledger, or empty just the items Heft moved. Either way you see the measured change in free space for the whole volume.</p></li>
-          </ol>
-          <p class="promise"><b>Estimates are upper bounds.</b> Heft reports allocated bytes. APFS clones and snapshots can make the space you get back smaller.</p>
-        </div>
       </div>
     </div>
   </section>
 
   <section id="measured" aria-labelledby="measured-title">
     <div class="wrap">
-      <h2 id="measured-title">Measured, not promised</h2>
+      <h2 id="measured-title">Scan performance</h2>
       <p class="intro">Release builds, read-only workloads. These are the current numbers for the scanner with incremental indexing.</p>
       <table class="measure">
         <thead><tr><th scope="col">Result</th><th scope="col">Workload</th><th scope="col">Conditions</th></tr></thead>
@@ -302,14 +375,15 @@ footer a { color: var(--muted); }
       <div class="install">
         <div>
           <ol>
-            <li>Download the <b>.dmg</b> and its matching <b>.sha256</b> file from the latest release.</li>
+            <li>Download <a href="https://github.com/etphli/heft/releases/download/v0.2.0/Heft-0.2.0-arm64.dmg"><b>Heft-0.2.0-arm64.dmg</b></a> and its matching <a href="https://github.com/etphli/heft/releases/download/v0.2.0/Heft-0.2.0-arm64.dmg.sha256"><b>.sha256</b></a> file into the same folder.</li>
             <li>In Terminal, in the download folder, check the image. The result should end in <code>OK</code>.
-              <pre><code>shasum -a 256 -c Heft-*.dmg.sha256</code></pre></li>
+              <pre><code>shasum -a 256 -c Heft-0.2.0-arm64.dmg.sha256</code></pre></li>
             <li>Open the image and drag Heft into Applications.</li>
             <li>Open Heft. If macOS blocks it, approve it in System Settings, Privacy &amp; Security.</li>
           </ol>
           <div class="cta-row">
-            <a class="btn btn-primary" href="https://github.com/etphli/heft/releases/latest">Download the latest release</a>
+            <a class="btn btn-primary" href="https://github.com/etphli/heft/releases/download/v0.2.0/Heft-0.2.0-arm64.dmg">Download Heft 0.2.0</a>
+            <a class="btn btn-quiet" href="https://github.com/etphli/heft/releases/tag/v0.2.0">Release notes</a>
           </div>
         </div>
         <div>
@@ -329,7 +403,7 @@ scripts/package-macos.sh</code></pre>
 <footer>
   <div class="wrap">
     <p>Heft is open source under MIT or Apache-2.0. <a href="https://github.com/etphli/heft">github.com/etphli/heft</a></p>
-    <p>Films and images show synthetic fixture data, not a real disk.</p>
+    <p>Screenshots show Heft 0.2.0 and films show Heft 0.1, all with synthetic fixture data, not a real disk.</p>
   </div>
 </footer>
 

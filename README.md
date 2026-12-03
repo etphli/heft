@@ -4,9 +4,9 @@
 
 Heft is a local disk explorer for Apple Silicon Macs running macOS 14 or later. Open a folder in the 3D map, switch to a flat treemap or list, and inspect the files behind its size.
 
-[Download Heft](https://github.com/etphli/heft/releases/latest) · [Watch the two product films](https://etphli.github.io/heft/) · [Installation guide](docs/install.md)
+[Download Heft](https://github.com/etphli/heft/releases/latest) · [See the native workspace](https://etphli.github.io/heft/) · [Installation guide](docs/install.md)
 
-[![Heft’s 3D map of a synthetic workspace](site/media/map-exploration.jpg)](https://etphli.github.io/heft/#map)
+[![Heft’s 3D map of a synthetic workspace](site/media/app-map.jpg)](https://etphli.github.io/heft/#map)
 
 Heft reports allocated bytes. APFS clones and snapshots can make reclaim estimates larger than the space actually recovered. Cleanup shows why each item matched, its rebuild cost and whether the safety checks passed. Preview the paths before moving them to Trash. History lets you restore them or empty individual items after a fresh check. Heft measures the volume’s free-space change after each restore or empty. It runs locally, with no telemetry or network access.
 
